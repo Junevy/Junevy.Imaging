@@ -118,6 +118,65 @@ public sealed class HeadlessControlsTests
     });
 
     [Fact]
+    public void RotatedRectangleDraft_WithoutThemeDictionary_RendersHittableHandlesAndRotateArc_AndReusesVisualsOnUpdate() => OnSta(() =>
+    {
+        using var frame = CreateMono8Frame(400, 300, 120);
+        using var view = new ImageSceneView { Width = 400, Height = 300 };
+        MeasureArrange(view, 400, 300);
+        view.Scene = new ImageScene { Image = frame };
+        view.FitToWindow();
+        view.UpdateLayout();
+
+        using var controller = new SceneRoiDraftController { FillDraft = true };
+        controller.Attach(view);
+        controller.BeginRotatedRectangleCommand.Execute(null);
+        view.UpdateLayout();
+
+        // 校验编辑层所有缩放手柄与旋转弧具备非空画刷，且命中测试可点中右下角手柄与旋转弧。
+        var editCanvas = view.Children.OfType<Canvas>().Last();
+        var visualCanvas = Assert.IsAssignableFrom<Canvas>(Assert.Single(editCanvas.Children));
+        Assert.Equal(11, visualCanvas.Children.Count);
+        var visibleArc = Assert.IsType<System.Windows.Shapes.Path>(visualCanvas.Children[10]);
+        Assert.Same(Junevy.Imaging.Wpf.Rendering.DefaultBrushes.RotateArc, visibleArc.Stroke);
+        foreach (var handle in visualCanvas.Children.OfType<System.Windows.Shapes.Rectangle>().Skip(1))
+        {
+            Assert.Same(Junevy.Imaging.Wpf.Rendering.DefaultBrushes.HandleFill, handle.Fill);
+            Assert.Same(Junevy.Imaging.Wpf.Rendering.DefaultBrushes.HandleStroke, handle.Stroke);
+        }
+
+        var geom = Assert.IsType<RotatedRectangleGeometry>(controller.ReadGeometry());
+        Assert.True(view.TryImageToWindow(geom.CenterX + geom.HalfWidth + 0.5, geom.CenterY + geom.HalfHeight + 0.5, out var brWin));
+        Assert.IsType<System.Windows.Shapes.Rectangle>(VisualTreeHelper.HitTest(view, brWin)?.VisualHit);
+
+        var scale = view.ActualWidth / view.ImagePart.Width;
+        var arcRadius = 22.0 / scale;
+        var midX = geom.CenterX + geom.HalfWidth + arcRadius * Math.Cos(Math.PI / 4);
+        var midY = geom.CenterY + geom.HalfHeight + arcRadius * Math.Sin(Math.PI / 4);
+        Assert.True(view.TryImageToWindow(midX + 0.5, midY + 0.5, out var arcWin));
+        Assert.IsType<System.Windows.Shapes.Path>(VisualTreeHelper.HitTest(view, arcWin)?.VisualHit);
+
+        // 原地更新草稿应复用同一套保留式图元，而非清空重建。
+        view.UpdateDraft(new RotatedRectangleGeometry(geom.CenterX, geom.CenterY, 0.35, geom.HalfWidth, geom.HalfHeight));
+        Assert.Same(visualCanvas, Assert.Single(editCanvas.Children));
+        Assert.Same(visibleArc, visualCanvas.Children[10]);
+    });
+
+    [Fact]
+    public void MeasureShapeAdapter_WithoutThemeDictionary_UsesDefaultBrushesForOutlineAndHandles() => OnSta(() =>
+    {
+        var adapter = new MeasureShapeGeometryAdapter();
+        var visual = Assert.IsAssignableFrom<Canvas>(adapter.CreateVisual((_, _) => { }));
+        var item = new EditorObject(Guid.NewGuid(), "M", new MeasureCircleGeometry(50, 50, 20));
+        adapter.UpdateVisual(visual, item, selected: true, canEdit: true, scale: 1.0);
+
+        var circle = Assert.IsType<System.Windows.Shapes.Ellipse>(visual.Children[0]);
+        var handle = Assert.IsType<System.Windows.Shapes.Rectangle>(visual.Children[1]);
+        Assert.Same(Junevy.Imaging.Wpf.Rendering.DefaultBrushes.MeasureShape, circle.Stroke);
+        Assert.Same(Junevy.Imaging.Wpf.Rendering.DefaultBrushes.HandleFill, handle.Fill);
+        Assert.Same(Junevy.Imaging.Wpf.Rendering.DefaultBrushes.HandleStroke, handle.Stroke);
+    });
+
+    [Fact]
     public void ImageRegionEditor_HeadlessCanvas_SupportsOverlaySlotAndEvaluatesRegion() => OnSta(() =>
     {
         using var frame = CreateMono8Frame(200, 160, 110);

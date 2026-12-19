@@ -133,9 +133,47 @@ public sealed class BasicGeometryPresenterTests
         var path = Assert.IsType<PathGeometry>(arc.Data);
         Assert.Equal(70, path.Figures[0].StartPoint.X, 6);
         Assert.Equal(-22, path.Figures[0].StartPoint.Y, 6);
+        // 无主题字典时手柄与旋转弧必须回落到 DefaultBrushes，不能因 SetResourceReference 未命中退化为 null。
+        Assert.Same(DefaultBrushes.RotateArc, arc.Stroke);
+        var cornerHandle = Assert.IsType<Rectangle>(canvas.Children[5]);
+        Assert.Same(DefaultBrushes.HandleFill, cornerHandle.Fill);
+        Assert.Same(DefaultBrushes.HandleStroke, cornerHandle.Stroke);
         presenter.Update(new EditorObject(id, "circle", new CircleGeometry(50, 40, 20)), true, true, 1);
         Assert.Equal(2, canvas.Children.Count);
         Assert.IsType<Ellipse>(canvas.Children[0]);
+    });
+
+    [Fact]
+    public void HandlesAndRotateArc_FollowThemeResourcesDynamicallyAndFallbackWhenRemoved() => RunSta(() =>
+    {
+        var canvas = new Canvas();
+        var presenter = new BasicGeometryPresenter(canvas, (_, _, _) => { });
+        presenter.Update(Item(new RotatedRectangleGeometry(50, 40, 0, 40, 20)), isSelected: true, canEdit: true, scale: 1);
+
+        var handle = Assert.IsType<Rectangle>(canvas.Children[1]);
+        var visibleArc = Assert.IsType<Path>(canvas.Children[10]);
+        Assert.Same(DefaultBrushes.HandleFill, handle.Fill);
+        Assert.Same(DefaultBrushes.HandleStroke, handle.Stroke);
+        Assert.Same(DefaultBrushes.RotateArc, visibleArc.Stroke);
+
+        var themeBg = Brushes.Black;
+        var themeAccent = Brushes.Lime;
+        var themeWarning = Brushes.Red;
+        canvas.Resources["Theme.Brush.Background.App"] = themeBg;
+        canvas.Resources["Theme.Brush.Accent.Primary"] = themeAccent;
+        canvas.Resources["Theme.Brush.Status.Warning"] = themeWarning;
+
+        Assert.Same(themeBg, handle.Fill);
+        Assert.Same(themeAccent, handle.Stroke);
+        Assert.Same(themeWarning, visibleArc.Stroke);
+
+        canvas.Resources.Remove("Theme.Brush.Background.App");
+        canvas.Resources.Remove("Theme.Brush.Accent.Primary");
+        canvas.Resources.Remove("Theme.Brush.Status.Warning");
+
+        Assert.Same(DefaultBrushes.HandleFill, handle.Fill);
+        Assert.Same(DefaultBrushes.HandleStroke, handle.Stroke);
+        Assert.Same(DefaultBrushes.RotateArc, visibleArc.Stroke);
     });
 
     private static EditorObject Item(EditorGeometry geometry) => new(Guid.NewGuid(), "roi", geometry);

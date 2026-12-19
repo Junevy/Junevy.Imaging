@@ -128,10 +128,10 @@ internal sealed class BasicGeometryPresenter(Canvas canvas, Action<EditorObject,
         figure.Segments.Add(new ArcSegment { SweepDirection = SweepDirection.Clockwise, IsStroked = true });
         arcGeometry = new PathGeometry([figure]);
         // 同一条弧画两遍：透明的宽线扩大可点中范围，告警色细线是看得见的部分。
-        // 手柄颜色按主题画刷的键引用（不写颜色字面量）；本层不引用控件库，键由宿主的应用级主题提供。
+        // 通过 DefaultBrushes 绑定主题键并在无主题字典时兜底到默认画刷，避免依赖宿主控件库。
         AddHandle(new ShapePath { Data = arcGeometry, Stroke = Brushes.Transparent, Cursor = Cursors.Hand }, RoiDragHandle.Rotate);
-        var arc = new ShapePath { Data = arcGeometry, Cursor = Cursors.Hand, Style = DefaultBrushes.RotateArcStyle };
-        arc.SetResourceReference(Shape.StrokeProperty, "Theme.Brush.Status.Warning");
+        var arc = new ShapePath { Data = arcGeometry, Cursor = Cursors.Hand };
+        DefaultBrushes.BindThemeStroke(arc, "Theme.Brush.Status.Warning", DefaultBrushes.RotateArc);
         AddHandle(arc, RoiDragHandle.Rotate);
     }
 
@@ -174,10 +174,9 @@ internal sealed class BasicGeometryPresenter(Canvas canvas, Action<EditorObject,
         {
             Cursor = Cursors.Cross,
             ToolTip = handle == RoiDragHandle.Radius ? "Drag to resize radius" : "Drag to resize",
-            Style = DefaultBrushes.HandleStyle,
         };
-        square.SetResourceReference(Shape.FillProperty, "Theme.Brush.Background.App");
-        square.SetResourceReference(Shape.StrokeProperty, "Theme.Brush.Accent.Primary");
+        DefaultBrushes.BindThemeFill(square, "Theme.Brush.Background.App", DefaultBrushes.HandleFill);
+        DefaultBrushes.BindThemeStroke(square, "Theme.Brush.Accent.Primary", DefaultBrushes.HandleStroke);
         AddHandle(square, handle);
     }
 

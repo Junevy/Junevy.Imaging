@@ -37,6 +37,18 @@ internal sealed class EditorCanvasPresenter(Canvas canvas, GeometryToolRegistry 
         foreach (var item in objects) Upsert(item);
     }
 
+    /// <summary>单对象原地更新：同 ID 且同适配器时直接复用已有图元与手柄，避免拖拽过程中逐帧重建视觉树。</summary>
+    public void UpdateSingle(EditorObject item, bool canEdit, double scale)
+    {
+        canvas.Dispatcher.VerifyAccess();
+        selectedId = item.Id;
+        this.canEdit = canEdit;
+        this.scale = Math.Max(.01, scale);
+        if (entries.Count > 1 || (entries.Count == 1 && !entries.ContainsKey(item.Id)))
+            Clear();
+        Upsert(item);
+    }
+
     /// <summary>按集合变化增量更新；Reset 退回整体重建。</summary>
     public void ApplyChange(NotifyCollectionChangedEventArgs change, IEnumerable<EditorObject> objects)
     {

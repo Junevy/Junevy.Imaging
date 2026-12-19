@@ -72,14 +72,12 @@ internal sealed class MeasureShapeGeometryAdapter : IEditorGeometryAdapter
         {
             this.beginDrag = beginDrag;
 
-            circleOutline.Style = DefaultBrushes.MeasureEllipseStyle;
-            circleOutline.SetResourceReference(Shape.StrokeProperty, "Theme.Brush.Accent.Secondary");
+            DefaultBrushes.BindThemeStroke(circleOutline, "Theme.Brush.Accent.Secondary", DefaultBrushes.MeasureShape);
             circleOutline.Fill = Brushes.Transparent;
             circleOutline.Cursor = Cursors.SizeAll;
             circleOutline.MouseDown += (_, args) => Press(HandleMove, args);
 
-            arcOutline.Style = DefaultBrushes.MeasurePathStyle;
-            arcOutline.SetResourceReference(Shape.StrokeProperty, "Theme.Brush.Accent.Secondary");
+            DefaultBrushes.BindThemeStroke(arcOutline, "Theme.Brush.Accent.Secondary", DefaultBrushes.MeasureShape);
             arcOutline.Fill = Brushes.Transparent;
             arcOutline.Cursor = Cursors.SizeAll;
             arcOutline.MouseDown += (_, args) => Press(HandleMove, args);
@@ -88,8 +86,7 @@ internal sealed class MeasureShapeGeometryAdapter : IEditorGeometryAdapter
             segmentHitLine.Cursor = Cursors.SizeAll;
             segmentHitLine.MouseDown += (_, args) => Press(HandleMove, args);
 
-            segmentOutline.Style = DefaultBrushes.MeasureLineStyle;
-            segmentOutline.SetResourceReference(Shape.StrokeProperty, "Theme.Brush.Accent.Secondary");
+            DefaultBrushes.BindThemeStroke(segmentOutline, "Theme.Brush.Accent.Secondary", DefaultBrushes.MeasureShape);
             segmentOutline.IsHitTestVisible = false;
         }
 
@@ -183,9 +180,9 @@ internal sealed class MeasureShapeGeometryAdapter : IEditorGeometryAdapter
 
         private void AddHandle(string handleId, string tooltip)
         {
-            var rect = new Rectangle { Cursor = Cursors.Cross, ToolTip = tooltip, Style = DefaultBrushes.HandleStyle };
-            rect.SetResourceReference(Shape.FillProperty, "Theme.Brush.Background.App");
-            rect.SetResourceReference(Shape.StrokeProperty, "Theme.Brush.Accent.Primary");
+            var rect = new Rectangle { Cursor = Cursors.Cross, ToolTip = tooltip };
+            DefaultBrushes.BindThemeFill(rect, "Theme.Brush.Background.App", DefaultBrushes.HandleFill);
+            DefaultBrushes.BindThemeStroke(rect, "Theme.Brush.Accent.Primary", DefaultBrushes.HandleStroke);
             rect.MouseDown += (_, args) => Press(handleId, args);
             SetZIndex(rect, 10);
             handles.Add((handleId, rect));

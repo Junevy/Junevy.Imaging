@@ -817,7 +817,8 @@ public sealed class ImageSceneView : Grid, IDisposable
 
         var part = ImagePart;
         var scale = !part.IsEmpty && part.Width > 0 && ActualWidth > 0 ? ActualWidth / part.Width : 1.0;
-        editPresenter.Update([activeEditObject], activeEditObject.Id, canEdit: true, Math.Max(0.01, scale));
+        // 单对象原地更新，复用保留式图元与手柄，避免拖动期间逐帧清空重建视觉树。
+        editPresenter.UpdateSingle(activeEditObject, canEdit: true, Math.Max(0.01, scale));
     }
 
     private void OnViewSizeChanged(object sender, SizeChangedEventArgs e)

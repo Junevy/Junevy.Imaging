@@ -28,8 +28,15 @@ public static partial class RegionRunsAlgebra
         return reject.Count == 0 ? search : Difference(search, Union(reject.ToArray()));
     }
 
-    private static ImageRuns Rasterize(RoiGeometry shape, int width, int height, CancellationToken token)
+    internal static ImageRuns Rasterize(RoiGeometry shape, int width, int height, CancellationToken token)
     {
+        // 扩展几何自己提供游程，内置三种形状仍走原有解析路径。
+        if (shape is IRoiRasterizer rasterizer)
+        {
+            var runs = rasterizer.Rasterize(width, height, token);
+            // 外部实现也必须遵守搜索区域边界。内置多边形扫描线已经裁剪，免去二次遍历。
+            return shape.GetType() == typeof(PolygonGeometry) ? runs : ClipToImage(runs, width, height);
+        }
         if (shape is RectangleGeometry rect)
         {
             var topRow = (int)Math.Clamp(Math.Ceiling(rect.Top), 0, height);

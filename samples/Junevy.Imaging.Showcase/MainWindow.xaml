@@ -6,7 +6,7 @@
     Title="Junevy.Imaging Pure-WPF Showcase (Zero UI-Library Dependencies)"
     Width="1200"
     Height="760">
-    <TabControl Margin="8">
+    <TabControl x:Name="Pages" Margin="8">
         <!-- Tab 1: 图像显示 + 轻量单草稿 ROI / 区域绘制 -->
         <TabItem Header="ImageSceneView + ROI / 区域绘制">
             <Grid>
@@ -15,44 +15,50 @@
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
-                <StackPanel Grid.Column="0" Margin="8">
-                    <TextBlock FontWeight="Bold" Text="底图与显示选项" />
-                    <WrapPanel Margin="0,6,0,0">
-                        <Button Margin="0,0,6,6" Padding="8,4" Click="UseMono_Click" Content="Mono8 测试图" />
-                        <Button Margin="0,0,6,6" Padding="8,4" Click="UseColor_Click" Content="Bgr24 彩色图" />
-                    </WrapPanel>
-                    <CheckBox x:Name="DomainCheck" Margin="0,4" Content="启用处理域（域外压暗）" Checked="RefreshViewerScene" Unchecked="RefreshViewerScene" />
-                    <TextBlock Margin="0,8,0,2" FontWeight="SemiBold" Text="已提交图形显示模式（不重叠双层）" />
-                    <RadioButton x:Name="ShowRoiMode" Margin="0,2" Content="ROI 模式（矢量边框/半透明）" GroupName="DisplayMode" IsChecked="True" Checked="RefreshViewerScene" />
-                    <RadioButton x:Name="ShowRegionMode" Margin="0,2" Content="区域模式（光栅像素区域）" GroupName="DisplayMode" Checked="RefreshViewerScene" />
-                    <CheckBox x:Name="FillRoiCheck" Margin="16,2,0,2" Content="ROI 半透明填充" IsChecked="True" Checked="RefreshViewerScene" Unchecked="RefreshViewerScene" />
-                    <CheckBox x:Name="FillRegionCheck" Margin="16,2,0,4" Content="区域实心填充" Checked="RefreshViewerScene" Unchecked="RefreshViewerScene" />
-                    <CheckBox Margin="0,4" Content="中心十字准心" IsChecked="{Binding ShowCenterCrosshair, ElementName=Viewer}" />
-                    <CheckBox Margin="0,4" Content="Ctrl 像素探针" IsChecked="{Binding ShowPixelProbe, ElementName=Viewer}" />
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="8">
+                        <TextBlock FontWeight="Bold" Text="底图与显示选项" />
+                        <WrapPanel Margin="0,6,0,0">
+                            <Button Margin="0,0,6,6" Padding="8,4" Click="UseMono_Click" Content="Mono8 测试图" />
+                            <Button Margin="0,0,6,6" Padding="8,4" Click="UseColor_Click" Content="Bgr24 彩色图" />
+                        </WrapPanel>
+                        <CheckBox x:Name="DomainCheck" Margin="0,4" Content="启用处理域（域外压暗）" Checked="RefreshViewerScene" Unchecked="RefreshViewerScene" />
+                        <TextBlock Margin="0,8,0,2" FontWeight="SemiBold" Text="已提交图形显示模式（不重叠双层）" />
+                        <RadioButton x:Name="ShowRoiMode" Margin="0,2" Content="ROI 模式（矢量边框/半透明）" GroupName="DisplayMode" IsChecked="True" Checked="RefreshViewerScene" />
+                        <RadioButton x:Name="ShowRegionMode" Margin="0,2" Content="区域模式（光栅像素区域）" GroupName="DisplayMode" Checked="RefreshViewerScene" />
+                        <CheckBox x:Name="FillRoiCheck" Margin="16,2,0,2" Content="ROI 半透明填充" IsChecked="True" Checked="RefreshViewerScene" Unchecked="RefreshViewerScene" />
+                        <CheckBox x:Name="FillRegionCheck" Margin="16,2,0,4" Content="区域实心填充" Checked="RefreshViewerScene" Unchecked="RefreshViewerScene" />
+                        <CheckBox Margin="0,4" Content="中心十字准心" IsChecked="{Binding ShowCenterCrosshair, ElementName=Viewer}" />
+                        <CheckBox Margin="0,4" Content="Ctrl 像素探针" IsChecked="{Binding ShowPixelProbe, ElementName=Viewer}" />
 
-                    <Separator Margin="0,10" />
-                    <TextBlock FontWeight="Bold" Text="视图命令（直接绑定控件 ICommand）" />
-                    <WrapPanel Margin="0,6,0,0">
-                        <Button Margin="0,0,6,6" Padding="8,4" Command="{Binding FitToWindowCommand, ElementName=Viewer}" Content="适应窗口" />
-                        <Button Margin="0,0,6,6" Padding="8,4" Command="{Binding ZoomInCommand, ElementName=Viewer}" Content="放大" />
-                        <Button Margin="0,0,6,6" Padding="8,4" Command="{Binding ZoomOutCommand, ElementName=Viewer}" Content="缩小" />
-                    </WrapPanel>
+                        <Separator Margin="0,10" />
+                        <TextBlock FontWeight="Bold" Text="视图命令（直接绑定控件 ICommand）" />
+                        <WrapPanel Margin="0,6,0,0">
+                            <Button Margin="0,0,6,6" Padding="8,4" Command="{Binding FitToWindowCommand, ElementName=Viewer}" Content="适应窗口" />
+                            <Button Margin="0,0,6,6" Padding="8,4" Command="{Binding ZoomInCommand, ElementName=Viewer}" Content="放大" />
+                            <Button Margin="0,0,6,6" Padding="8,4" Command="{Binding ZoomOutCommand, ElementName=Viewer}" Content="缩小" />
+                        </WrapPanel>
 
-                    <Separator Margin="0,10" />
-                    <TextBlock FontWeight="Bold" Text="ROI / 区域草稿（SceneRoiDraftController）" />
-                    <CheckBox Margin="0,6,0,4" Content="新建采用半透明填充" IsChecked="{Binding DraftController.FillDraft}" />
-                    <WrapPanel>
-                        <Button Margin="0,0,6,6" Padding="8,4" Command="{Binding DraftController.BeginRectangleCommand}" Content="画矩形" />
-                        <Button Margin="0,0,6,6" Padding="8,4" Command="{Binding DraftController.BeginRotatedRectangleCommand}" Content="画旋转矩形" />
-                        <Button Margin="0,0,6,6" Padding="8,4" Command="{Binding DraftController.BeginCircleCommand}" Content="画圆" />
-                    </WrapPanel>
-                    <WrapPanel>
-                        <Button Margin="0,0,6,6" Padding="8,4" Command="{Binding DraftController.ConfirmCommand}" Content="确认添加" />
-                        <Button Margin="0,0,6,6" Padding="8,4" Command="{Binding DraftController.CancelCommand}" Content="取消草稿" />
-                        <Button Margin="0,0,6,6" Padding="8,4" Click="ClearRois_Click" Content="清空" />
-                    </WrapPanel>
-                    <TextBlock x:Name="ViewerSummary" Margin="0,10,0,0" TextWrapping="Wrap" />
-                </StackPanel>
+                        <Separator Margin="0,10" />
+                        <TextBlock FontWeight="Bold" Text="ROI / 区域草稿（SceneRoiDraftController）" />
+                        <CheckBox Margin="0,6,0,4" Content="新建采用半透明填充" IsChecked="{Binding DraftController.FillDraft}" />
+                        <WrapPanel>
+                            <Button Margin="0,0,6,6" Padding="8,4" Command="{Binding DraftController.BeginRectangleCommand}" Content="画矩形" />
+                            <Button Margin="0,0,6,6" Padding="8,4" Command="{Binding DraftController.BeginRotatedRectangleCommand}" Content="画旋转矩形" />
+                            <Button Margin="0,0,6,6" Padding="8,4" Command="{Binding DraftController.BeginCircleCommand}" Content="画圆" />
+                            <Button Margin="0,0,6,6" Padding="8,4" Click="DraftShape" Tag="3" Content="三角形" />
+                            <Button Margin="0,0,6,6" Padding="8,4" Click="DraftShape" Tag="5" Content="五角星" />
+                            <Button Margin="0,0,6,6" Padding="8,4" Click="DraftShape" Tag="6" Content="六边形" />
+                        </WrapPanel>
+                        <WrapPanel>
+                            <Button Margin="0,0,6,6" Padding="8,4" Command="{Binding DraftController.ConfirmCommand}" Content="确认添加" />
+                            <Button Margin="0,0,6,6" Padding="8,4" Command="{Binding DraftController.CancelCommand}" Content="取消草稿" />
+                            <Button Margin="0,0,6,6" Padding="8,4" Click="ClearRois_Click" Content="清空" />
+                        </WrapPanel>
+                        <Button Padding="6,4" Content="预览并烧入当前图层" Click="PreviewViewer" />
+                        <TextBlock x:Name="ViewerSummary" Margin="0,10,0,0" TextWrapping="Wrap" />
+                    </StackPanel>
+                </ScrollViewer>
 
                 <Border Grid.Column="1" BorderBrush="#CCCCCC" BorderThickness="1">
                     <imaging:ImageSceneView
@@ -71,64 +77,87 @@
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
-                <StackPanel Grid.Column="0" Margin="8" DataContext="{Binding EditorSession}">
-                    <TextBlock FontWeight="Bold" Text="选中 ROI 属性（纯原生 WPF 绑定）" />
-                    <ListBox Height="120" Margin="0,6" DisplayMemberPath="Name" ItemsSource="{Binding Objects}" SelectedValue="{Binding SelectedObjectId, Mode=TwoWay}" SelectedValuePath="Id" />
-                    <Grid Margin="0,3">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="75" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock VerticalAlignment="Center" Text="名称" />
-                        <TextBox Grid.Column="1" Text="{Binding SelectedObjectName, UpdateSourceTrigger=PropertyChanged}" />
-                    </Grid>
-                    <CheckBox Margin="0,4" Content="启用" IsChecked="{Binding SelectedObjectEnabled, Mode=TwoWay}" />
-                    <TextBlock Margin="0,4" Text="{Binding SelectedGeometryKind}" />
-                    <Grid Margin="0,2">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="75" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock VerticalAlignment="Center" Text="{Binding GeometryALabel}" />
-                        <TextBox Grid.Column="1" Text="{Binding GeometryA, UpdateSourceTrigger=LostFocus}" />
-                    </Grid>
-                    <Grid Margin="0,2">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="75" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock VerticalAlignment="Center" Text="{Binding GeometryBLabel}" />
-                        <TextBox Grid.Column="1" Text="{Binding GeometryB, UpdateSourceTrigger=LostFocus}" />
-                    </Grid>
-                    <Grid Margin="0,2">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="75" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock VerticalAlignment="Center" Text="{Binding GeometryCLabel}" />
-                        <TextBox Grid.Column="1" Text="{Binding GeometryC, UpdateSourceTrigger=LostFocus}" />
-                    </Grid>
-                    <Grid Margin="0,2">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="75" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock VerticalAlignment="Center" Text="{Binding GeometryDLabel}" />
-                        <TextBox Grid.Column="1" Text="{Binding GeometryD, UpdateSourceTrigger=LostFocus}" />
-                    </Grid>
-                    <Grid Margin="0,2">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="75" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock VerticalAlignment="Center" Text="{Binding GeometryELabel}" />
-                        <TextBox Grid.Column="1" Text="{Binding GeometryE, UpdateSourceTrigger=LostFocus}" />
-                    </Grid>
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="8" DataContext="{Binding EditorSession}">
+                        <WrapPanel IsEnabled="{Binding CanEdit}">
+                            <Button Margin="0,0,4,6" Padding="6,4" Click="AddShape" Tag="3" Content="+三角形" />
+                            <Button Margin="0,0,4,6" Padding="6,4" Click="AddShape" Tag="5" Content="+五角星" />
+                            <Button Margin="0,0,4,6" Padding="6,4" Click="AddShape" Tag="6" Content="+六边形" />
+                        </WrapPanel>
+                        <TextBlock TextWrapping="Wrap" Margin="0,0,0,6" Text="拖动内部移动，拖动顶点变形。五角星由宿主注入，拖动星角可旋转、缩放。" />
+                        <WrapPanel>
+                            <Button Padding="5,4" Margin="0,0,4,6" Click="PreviewObjects" Content="预览 ROI / 烧入" />
+                            <Button Padding="5,4" Margin="0,0,4,6" Click="PreviewRegion" Content="预览求值区域" />
+                        </WrapPanel>
+                        <TextBlock FontWeight="Bold" Text="选中 ROI 属性（纯原生 WPF 绑定）" />
+                        <ListBox Height="120" Margin="0,6" DisplayMemberPath="Name" ItemsSource="{Binding Objects}" SelectedValue="{Binding SelectedObjectId, Mode=TwoWay}" SelectedValuePath="Id" />
+                        <Grid Margin="0,3">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="75" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock VerticalAlignment="Center" Text="名称" />
+                            <TextBox Grid.Column="1" Text="{Binding SelectedObjectName, UpdateSourceTrigger=PropertyChanged}" />
+                        </Grid>
+                        <CheckBox Margin="0,4" Content="启用" IsChecked="{Binding SelectedObjectEnabled, Mode=TwoWay}" />
+                        <TextBlock Margin="0,4" Text="{Binding SelectedGeometryKind}" />
+                        <StackPanel>
+                            <StackPanel.Style>
+                                <Style TargetType="StackPanel">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding SelectedGeometryKind}" Value="">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </StackPanel.Style>
+                            <Grid Margin="0,2">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="75" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock VerticalAlignment="Center" Text="{Binding GeometryALabel}" />
+                                <TextBox Grid.Column="1" Text="{Binding GeometryA, UpdateSourceTrigger=LostFocus}" />
+                            </Grid>
+                            <Grid Margin="0,2">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="75" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock VerticalAlignment="Center" Text="{Binding GeometryBLabel}" />
+                                <TextBox Grid.Column="1" Text="{Binding GeometryB, UpdateSourceTrigger=LostFocus}" />
+                            </Grid>
+                            <Grid Margin="0,2">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="75" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock VerticalAlignment="Center" Text="{Binding GeometryCLabel}" />
+                                <TextBox Grid.Column="1" Text="{Binding GeometryC, UpdateSourceTrigger=LostFocus}" />
+                            </Grid>
+                            <Grid Margin="0,2">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="75" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock VerticalAlignment="Center" Text="{Binding GeometryDLabel}" />
+                                <TextBox Grid.Column="1" Text="{Binding GeometryD, UpdateSourceTrigger=LostFocus}" />
+                            </Grid>
+                            <Grid Margin="0,2">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="75" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock VerticalAlignment="Center" Text="{Binding GeometryELabel}" />
+                                <TextBox Grid.Column="1" Text="{Binding GeometryE, UpdateSourceTrigger=LostFocus}" />
+                            </Grid>
 
-                    <Separator Margin="0,10" />
-                    <Button Padding="8,5" Click="EvaluateEditorRegion_Click" Content="求值当前编辑区域（ROI − 笔刷）" />
-                    <TextBlock x:Name="EditorRegionSummary" Margin="0,8,0,0" TextWrapping="Wrap" />
-                </StackPanel>
+                        </StackPanel>
+                        <Separator Margin="0,10" />
+                        <Button Padding="8,5" Click="EvaluateEditorRegion_Click" Content="求值当前编辑区域（ROI − 笔刷）" />
+                        <TextBlock x:Name="EditorRegionSummary" Margin="0,8,0,0" TextWrapping="Wrap" />
+                    </StackPanel>
+                </ScrollViewer>
 
                 <Border Grid.Column="1" BorderBrush="#CCCCCC" BorderThickness="1">
                     <imaging:ImageRegionEditor Session="{Binding EditorSession}">
@@ -148,7 +177,7 @@
                                     <Button Margin="2" Padding="6,2" Command="{Binding UseSelectCommand}" Content="选择" />
                                     <Button Margin="2" Padding="6,2" Command="{Binding UsePaintCommand}" Content="涂抹" />
                                     <Button Margin="2" Padding="6,2" Command="{Binding UseEraseCommand}" Content="擦除" />
-                                    <Slider Width="80" Margin="6,0" VerticalAlignment="Center" Maximum="80" Minimum="1" Value="{Binding BrushSize, Mode=TwoWay}" />
+                                    <Slider IsEnabled="{Binding CanEdit}" Width="80" Margin="6,0" VerticalAlignment="Center" Maximum="80" Minimum="1" Value="{Binding BrushSize, Mode=TwoWay}" />
                                     <Button Margin="2" Padding="6,2" Command="{Binding AddRectangleCommand}" Content="+矩形" />
                                     <Button Margin="2" Padding="6,2" Command="{Binding AddRotatedRectangleCommand}" Content="+旋转矩形" />
                                     <Button Margin="2" Padding="6,2" Command="{Binding AddCircleCommand}" Content="+圆" />
@@ -161,6 +190,51 @@
                         </imaging:ImageRegionEditor.OverlayContent>
                     </imaging:ImageRegionEditor>
                 </Border>
+            </Grid>
+        </TabItem>
+        <TabItem Header="样式与离屏烧入" x:Name="PreviewTab">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="260" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="8">
+                        <TextBlock FontWeight="Bold" Text="预览来源" />
+                        <TextBlock x:Name="PreviewSource" TextWrapping="Wrap" Margin="0,6,0,10" />
+                        <Button Click="ShowNeighbors" Content="相邻分色示例" Padding="6,5" />
+                        <Button Click="PreviewObjects" Content="载入编辑器 ROI" Padding="6,5" Margin="0,5" />
+                        <Button Click="PreviewRegion" Content="载入求值区域（扣除笔刷）" Padding="6,5" />
+                        <Separator Margin="0,12" />
+                        <TextBlock Text="边框颜色" />
+                        <ComboBox x:Name="StrokeChoice" SelectedIndex="0" Margin="0,4,0,8">
+                            <ComboBoxItem Content="自动（保留相邻分色）" />
+                            <ComboBoxItem Content="橙黄" />
+                            <ComboBoxItem Content="青蓝" />
+                            <ComboBoxItem Content="粉红" />
+                        </ComboBox>
+                        <TextBlock Text="内部颜色" />
+                        <ComboBox x:Name="FillChoice" SelectedIndex="0" Margin="0,4,0,8">
+                            <ComboBoxItem Content="自动（保留相邻分色）" />
+                            <ComboBoxItem Content="橙黄" />
+                            <ComboBoxItem Content="青蓝" />
+                            <ComboBoxItem Content="粉红" />
+                        </ComboBox>
+                        <TextBlock Text="{Binding Value, ElementName=StrokeWidth, StringFormat=线宽 {0:F0} px}" />
+                        <Slider x:Name="StrokeWidth" Minimum="1" Maximum="10" Value="2" IsSnapToTickEnabled="True" />
+                        <TextBlock Text="{Binding Value, ElementName=StrokeAlpha, StringFormat=边框不透明度 {0:F0} / 255}" />
+                        <Slider x:Name="StrokeAlpha" Maximum="255" Value="255" />
+                        <TextBlock Text="{Binding Value, ElementName=FillAlpha, StringFormat=内部不透明度 {0:F0} / 255}" />
+                        <Slider x:Name="FillAlpha" Maximum="255" Value="90" />
+                        <Button Click="ApplyPreviewStyle" Content="应用到当前预览" Padding="6,5" Margin="0,8,0,4" />
+                        <Button Click="ApplySelectedStyle" Content="应用到编辑器选中对象" Padding="6,5" IsEnabled="{Binding EditorSession.CanEdit}" />
+                        <Separator Margin="0,12" />
+                        <Button Click="BurnPreview" Content="烧入像素并查看" Padding="6,6" />
+                        <Button Click="RestorePreview" Content="返回叠加预览" Padding="6,5" Margin="0,5" />
+                        <TextBlock x:Name="PreviewStatus" TextWrapping="Wrap" />
+                    </StackPanel>
+                </ScrollViewer>
+                <imaging:ImageSceneView x:Name="PreviewView" Grid.Column="1" ShowPixelProbe="True" />
             </Grid>
         </TabItem>
     </TabControl>

@@ -25,7 +25,7 @@ namespace Junevy.Imaging.Wpf.Rendering;
 internal sealed class SceneOverlayLoader
 {
     /// <summary>结果区域里的一个对象（超过逐对象上限时是整块区域）及其分到的数据色。</summary>
-    public readonly record struct RegionLayer(IndexedImageRuns Runs, AnnotationColor Color);
+    public readonly record struct RegionLayer(IndexedImageRuns Runs, AnnotationColor Color, byte Opacity = 255, bool Solid = false);
 
     /// <summary>一次装载的结果，全部为不可变索引。</summary>
     public sealed record Overlays(
@@ -33,11 +33,29 @@ internal sealed class SceneOverlayLoader
         IReadOnlyList<RegionLayer> Regions,
         IReadOnlyList<SceneRasterPresenter.FilledLayer> Filled)
     {
+        // 自定义轮廓已在图像空间生成，仅默认的屏幕定宽轮廓需要按设备分辨率放大。
+        public bool NeedsScreenOutline(bool fillRegions)
+        {
+            if (Domain.Count > 0) return true;
+            if (!fillRegions)
+                for (var i = 0; i < Regions.Count; i++)
+                    if (!Regions[i].Solid) return true;
+            return false;
+        }
+
         public static Overlays Empty { get; } = new([], [], []);
     }
 
     private static readonly Dictionary<IRegion, IndexedImageRuns[]> NoIndexes = new(ReferenceEqualityComparer.Instance);
 
+    // 只保留本场景需要的轮廓。按游程索引和线宽复用，改色不重建边界。
+    private sealed class Outlines : Dictionary<(IndexedImageRuns Source, int Width), IndexedImageRuns>;
+
+    // 缓存当前场景的自动分色结果：索引序列一致且同为无约束（或同一不可变样式实例）时直接复用，免去重复构建邻接图。
+    private sealed record ColorCache(List<IndexedImageRuns> Sources, OverlayStyles? Styles, bool Unconstrained, int[] Colors);
+
+    private Outlines? outlines;
+    private ColorCache? colorCache;
     private CancellationTokenSource? loadCts;
     // 上一次装载读出的各区域逐对象索引（按实例），供下一次复用；只在 UI 线程替换，后台只读。
     private Dictionary<IRegion, IndexedImageRuns[]> regionIndexes = NoIndexes;
@@ -57,24 +75,33 @@ internal sealed class SceneOverlayLoader
         var domain = scene?.Domain ?? scene?.Image?.Domain;
         var preparedDomain = scene?.PreparedDomain;
         if (domain is { IsDisposed: false, IsEmpty: true }) preparedDomain = IndexedImageRuns.Empty;
-        var regions = scene is { Regions.Count: > 0 } ? scene.Regions.ToArray() : [];
+        var regions = scene?.Regions ?? [];
+        var styles = scene?.Styles;
         var filled = scene is null ? [] : CollectFilled(scene);
-        if ((domain is null || preparedDomain is not null) && regions.Length == 0 && filled.Count == 0)
+        if ((domain is null || preparedDomain is not null) && regions.Count == 0 && filled.Count == 0)
         {
             if (preparedDomain is { } prepared) Current = new([prepared], [], []);
             regionIndexes = NoIndexes;
+            outlines = null;
+            colorCache = null;
             PendingTask = Task.CompletedTask;
             return;
         }
 
         var previous = regionIndexes;
+        var previousOutlines = outlines;
+        var previousColors = colorCache;
+        var nextOutlines = styles?.HasRegionStyles == true ? new Outlines() : null;
 
         // 零风险快路径：所有待显示的处理域与区域均已命中上一场景缓存且无填充叠加（例如仅切换矢量叠加），
         // 直接在 UI 线程同步完成，免去后台线程切换与多余的第二次重绘。
-        if (filled.Count == 0 && TryBuildCachedSync(domain, preparedDomain, regions, previous, out var cachedOverlays, out var cachedIndexes))
+        if (filled.Count == 0 && TryBuildCachedSync(domain, preparedDomain, regions, previous,
+                styles, previousOutlines, nextOutlines, previousColors, out var cachedOverlays, out var cachedIndexes, out var cachedColors))
         {
             Current = cachedOverlays;
             regionIndexes = cachedIndexes;
+            outlines = nextOutlines;
+            colorCache = cachedColors;
             PendingTask = Task.CompletedTask;
             return;
         }
@@ -102,7 +129,7 @@ internal sealed class SceneOverlayLoader
                 objects.AddRange(await LoadIndexesAsync(region, previous, indexes, token).ConfigureAwait(false));
             }
 
-            var loadedRegions = ColorObjects(objects);
+            var loadedRegions = ColorObjects(objects, styles, previousOutlines, nextOutlines, previousColors, out var nextColors, token);
 
             var loadedFilled = new List<SceneRasterPresenter.FilledLayer>(filled.Count);
             foreach (var item in filled)
@@ -118,6 +145,8 @@ internal sealed class SceneOverlayLoader
                 if (token.IsCancellationRequested) return;
                 Current = result;
                 regionIndexes = indexes;
+                outlines = nextOutlines;
+                colorCache = nextColors;
                 loaded();
             });
         }, token);
@@ -129,6 +158,8 @@ internal sealed class SceneOverlayLoader
         Cancel();
         Current = Overlays.Empty;
         regionIndexes = NoIndexes;
+        outlines = null;
+        colorCache = null;
     }
 
     // 只取消不 Dispose：后台可能仍持有令牌（读取区域时登记取消回调），Dispose 后登记会抛异常；
@@ -186,13 +217,19 @@ internal sealed class SceneOverlayLoader
     private static bool TryBuildCachedSync(
         IRegion? domain,
         IndexedImageRuns? preparedDomain,
-        IRegion[] regions,
+        IReadOnlyList<IRegion> regions,
         Dictionary<IRegion, IndexedImageRuns[]> previous,
+        OverlayStyles? styles,
+        Outlines? previousOutlines,
+        Outlines? nextOutlines,
+        ColorCache? previousColors,
         out Overlays overlays,
-        out Dictionary<IRegion, IndexedImageRuns[]> indexes)
+        out Dictionary<IRegion, IndexedImageRuns[]> indexes,
+        out ColorCache? nextColors)
     {
         overlays = Overlays.Empty;
         indexes = NoIndexes;
+        nextColors = null;
 
         IReadOnlyList<IndexedImageRuns> loadedDomain;
         var nextIndexes = new Dictionary<IRegion, IndexedImageRuns[]>(ReferenceEqualityComparer.Instance);
@@ -215,7 +252,7 @@ internal sealed class SceneOverlayLoader
         }
 
         var objects = new List<IndexedImageRuns>();
-        for (var i = 0; i < regions.Length; i++)
+        for (var i = 0; i < regions.Count; i++)
         {
             var region = regions[i];
             if (region.IsDisposed || region.IsEmpty) continue;
@@ -224,23 +261,92 @@ internal sealed class SceneOverlayLoader
             objects.AddRange(cached);
         }
 
-        overlays = new Overlays(loadedDomain, ColorObjects(objects), []);
+        // 任一新线宽未命中时把整个场景交给后台，避免 UI 线程计算膨胀。
+        if (nextOutlines != null)
+            for (var i = 0; i < objects.Count; i++)
+                if (styles!.ForRegion(i) is { StrokeOpacity: > 0 } style &&
+                    previousOutlines?.ContainsKey((objects[i], style.LineWidth)) != true)
+                    return false;
+        overlays = new Overlays(loadedDomain, ColorObjects(objects, styles, previousOutlines, nextOutlines, previousColors, out nextColors, default), []);
         indexes = nextIndexes.Count == 0 ? NoIndexes : nextIndexes;
         return true;
     }
 
-    // 分色每次装载重算（只是外接矩形预筛加行程比较），不随索引缓存：同一区域与不同的区域同屏时，相邻关系不同。
-    private static RegionLayer[] ColorObjects(List<IndexedImageRuns> objects)
+    // 分色仅在索引序列一致且同为无约束（或同一不可变样式实例）时复用，换序、增删或固定色变化均重算。
+    private static IReadOnlyList<RegionLayer> ColorObjects(List<IndexedImageRuns> objects, OverlayStyles? styles,
+        Outlines? previousOutlines, Outlines? nextOutlines, ColorCache? previousColors, out ColorCache? nextColors, CancellationToken token)
     {
         var palette = OverlayPalette.RegionObjects;
-        var runs = new ImageRuns[objects.Count];
-        for (var i = 0; i < runs.Length; i++)
-            runs[i] = objects[i].Runs;
+        if (objects.Count == 0)
+        {
+            nextColors = null;
+            return [];
+        }
 
-        var colors = RegionObjectColoring.Assign(runs, palette.Count);
+        bool unconstrained = IsUnconstrained(styles);
+        int[] colors;
+        if (previousColors is not null &&
+            ((unconstrained && previousColors.Unconstrained) || ReferenceEquals(previousColors.Styles, styles)) &&
+            System.Runtime.InteropServices.CollectionsMarshal.AsSpan(previousColors.Sources).SequenceEqual(
+                System.Runtime.InteropServices.CollectionsMarshal.AsSpan(objects)))
+        {
+            colors = previousColors.Colors;
+        }
+        else
+        {
+            var runs = new ImageRuns[objects.Count];
+            for (var i = 0; i < runs.Length; i++) runs[i] = objects[i].Runs;
+            colors = styles?.AssignRegionColors(runs, token) ?? RegionObjectColoring.Assign(runs, palette.Count);
+        }
+
+        nextColors = new ColorCache(objects, styles, unconstrained, colors);
+        if (nextOutlines is not null && styles is not null)
+        {
+            // 先全局分色，只有显式指定的通道覆盖数据色。自定义轮廓在后台生成，平移缩放复用索引。
+            nextOutlines.EnsureCapacity(objects.Count);
+            var styled = new List<RegionLayer>(2 * objects.Count);
+            for (int i = 0; i < objects.Count; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                var style = styles.ResolveRegion(i, colors[i], false);
+                if (style.Width == 0)
+                {
+                    styled.Add(new(objects[i], style.Stroke));
+                    continue;
+                }
+                if (style.FillOpacity > 0)
+                    styled.Add(new(objects[i], style.Fill, style.FillOpacity, true));
+                if (style.StrokeOpacity > 0)
+                {
+                    var key = (objects[i], style.Width);
+                    var outline = nextOutlines.GetValueOrDefault(key) ?? previousOutlines?.GetValueOrDefault(key)
+                        ?? IndexedImageRuns.Create(RegionOutline.Outline(objects[i].Runs, style.Width, token));
+                    nextOutlines[key] = outline;
+                    styled.Add(new(outline, style.Stroke, style.StrokeOpacity, true));
+                }
+            }
+            return styled;
+        }
         var layers = new RegionLayer[objects.Count];
         for (var i = 0; i < layers.Length; i++)
             layers[i] = new RegionLayer(objects[i], palette[colors[i]]);
         return layers;
+    }
+
+    // 无逐对象覆盖且场景级样式既未全固定也不含调色板固定色时，自动分色与样式无关，可跨样式复用。
+    private static bool IsUnconstrained(OverlayStyles? styles)
+    {
+        if (styles is null) return true;
+        if (styles.RegionObjects is { Count: > 0 }) return false;
+        if (styles.Region is not { } style) return true;
+        bool fixedOnly = (style.StrokeOpacity == 0 || style.Stroke.HasValue) &&
+            (style.FillOpacity == 0 || style.Fill.HasValue);
+        if (fixedOnly) return false;
+        var palette = OverlayPalette.RegionObjects;
+        for (int k = 0; k < palette.Count; k++)
+            if ((style.StrokeOpacity != 0 && style.Stroke == palette[k]) ||
+                (style.FillOpacity != 0 && style.Fill == palette[k]))
+                return false;
+        return true;
     }
 }

@@ -50,14 +50,16 @@ public sealed class ContourAnnotation : ImageAnnotation
     public const int MinLineWidth = 1;
     public const int MaxLineWidth = 50;
 
-    public ContourAnnotation(ImageContourSet contours, AnnotationColor color, int lineWidth) : base(color)
+    public ContourAnnotation(ImageContourSet contours, AnnotationColor color, int lineWidth, byte opacity = 255) : base(color)
     {
         Contours = contours ?? throw new ArgumentNullException(nameof(contours));
         ArgumentOutOfRangeException.ThrowIfLessThan(lineWidth, MinLineWidth);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(lineWidth, MaxLineWidth);
         LineWidth = lineWidth;
+        Opacity = opacity;
     }
 
+    public byte Opacity { get; }
     public ImageContourSet Contours { get; }
 
     public int LineWidth { get; }
@@ -124,7 +126,7 @@ public sealed class ImageAnnotationSet
         foreach (var item in array)
         {
             ArgumentNullException.ThrowIfNull(item, nameof(items));
-            gray &= item.Color.IsGray;
+            gray &= item is ContourAnnotation { Opacity: 0 } || item.Color.IsGray;
             text |= item is TextAnnotation;
         }
 

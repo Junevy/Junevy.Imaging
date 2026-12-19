@@ -32,6 +32,83 @@ public sealed class MaskBrushEditor : IMaskEditTarget
     private ImagePoint previous;
     private bool disposed;
 
+    // 初始空掩膜不创建行缓存。写入和历史回放都只标记实际触及的行，增量统计总段数以单次精准分配输出。
+    private List<(int Left, int Right)>?[]? rowRuns;
+    private ImageRuns? cachedRuns = ImageRuns.Empty;
+    private bool[]? dirtyRows;
+    private int firstDirty = int.MaxValue, lastDirty = -1;
+    private int totalRuns;
+
+    private void InvalidateRows(int begin, int end)
+    {
+        cachedRuns = null;
+        dirtyRows ??= new bool[Height];
+        dirtyRows.AsSpan(begin, end - begin + 1).Fill(true);
+        firstDirty = Math.Min(firstDirty, begin);
+        lastDirty = Math.Max(lastDirty, end);
+    }
+
+    /// <summary>按需刷新变化行并生成不可变游程，重复求值直接返回上一次快照。</summary>
+    public ImageRuns GetRuns(CancellationToken token = default)
+    {
+        Check();
+        token.ThrowIfCancellationRequested();
+        if (cachedRuns != null) return cachedRuns;
+        rowRuns ??= new List<(int, int)>?[Height];
+        if (firstDirty <= lastDirty)
+        {
+            var dirtyFlags = dirtyRows!;
+            for (int y = firstDirty; y <= lastDirty; y++)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!dirtyFlags[y]) continue;
+                var row = pixels.Span.Slice(y * Width, Width);
+                var spans = rowRuns[y];
+                int previousCount = spans?.Count ?? 0;
+                spans?.Clear();
+                int x = 0;
+                while (x < Width)
+                {
+                    int offset = row[x..].IndexOfAnyExcept((byte)0);
+                    if (offset < 0) break;
+                    int start = x + offset;
+                    int length = row[start..].IndexOf((byte)0);
+                    x = length < 0 ? Width : start + length;
+                    spans ??= rowRuns[y] = new(1);
+                    spans.Add((start, x - 1));
+                }
+                totalRuns += (spans?.Count ?? 0) - previousCount;
+                // 逐行清除脏标记：若中途被取消，下次求值跳过已刷新的行。
+                dirtyFlags[y] = false;
+            }
+            firstDirty = int.MaxValue;
+            lastDirty = -1;
+        }
+
+        if (totalRuns == 0)
+            return cachedRuns = ImageRuns.Empty;
+
+        // 已知精确游程总数，单次未初始化分配直接填充，免去 RunsBuilder 扩容与二次拷贝。
+        var outRows = GC.AllocateUninitializedArray<int>(totalRuns);
+        var outStarts = GC.AllocateUninitializedArray<int>(totalRuns);
+        var outEnds = GC.AllocateUninitializedArray<int>(totalRuns);
+        int cursor = 0;
+        for (int y = 0; y < Height; y++)
+        {
+            if ((y & 255) == 0) token.ThrowIfCancellationRequested();
+            if (rowRuns[y] is not { Count: > 0 } spans) continue;
+            for (int i = 0; i < spans.Count; i++)
+            {
+                var (left, right) = spans[i];
+                outRows[cursor] = y;
+                outStarts[cursor] = left;
+                outEnds[cursor] = right;
+                cursor++;
+            }
+        }
+        return cachedRuns = ImageRuns.FromOwnedArrays(outRows, outStarts, outEnds);
+    }
+
     /// <param name="history">编辑会话共享的历史；为 null 时编辑器自带一份默认预算的历史，并在释放时清空。
     /// 历史预算只由 <see cref="EditHistory"/> 决定。</param>
     /// <param name="domain">可落笔的像素范围，null 表示全图。</param>
@@ -56,6 +133,7 @@ public sealed class MaskBrushEditor : IMaskEditTarget
                 CopyBinary(initialMask, pixels.Span, width, height);
                 // 旧示教掩膜可能来自更大的域，恢复时就清掉域外值，避免撤销或保存带回。
                 if (this.domain is { } allowed) ClipInitialMask(allowed);
+                InvalidateRows(0, height - 1);
             }
         }
         catch
@@ -170,6 +248,12 @@ public sealed class MaskBrushEditor : IMaskEditTarget
     {
         if (disposed) return;
         disposed = true;
+        rowRuns = null;
+        dirtyRows = null;
+        cachedRuns = null;
+        firstDirty = int.MaxValue;
+        lastDirty = -1;
+        totalRuns = 0;
         pixels = default;
         pixelOwner?.Dispose();
         pixelOwner = null;
@@ -252,6 +336,7 @@ public sealed class MaskBrushEditor : IMaskEditTarget
         if (first < 0) return;
         var last = row.LastIndexOfAnyExcept(value);
         CaptureTiles(y, begin + first, begin + last);
+        InvalidateRows(y, y);
         row[first..(last + 1)].Fill(value);
         dirty = dirty.Union(new(begin + first, y, last - first + 1, 1));
     }
@@ -291,6 +376,7 @@ public sealed class MaskBrushEditor : IMaskEditTarget
 
     private void WriteTile(ImageDirtyRectangle bounds, byte[] bits)
     {
+        InvalidateRows(bounds.Y, bounds.Y + bounds.Height - 1);
         var destination = pixels.Span;
         var bit = 0;
         for (var y = 0; y < bounds.Height; y++)

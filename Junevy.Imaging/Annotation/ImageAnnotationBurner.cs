@@ -15,7 +15,7 @@ namespace Junevy.Imaging.Annotation;
 /// <para><b>与显示同一份几何</b>：填充按行程、折线按点与线宽，图像窗口的叠加显示用的是同样的数据，存下来的与看到的一致；
 /// 文字项在窗口里由 WPF 文字层按屏幕分辨率画，这里按同一字体、同一位置与字号栅格化，大小与位置一致、字形边缘按像素。
 /// 半透明填充（抗锯齿文字的边缘）按 (底 × (255 − a) + 色 × a) / 255 四舍五入混合；折线不抗锯齿。</para>
-/// <para>纯托管、不调 native，任何线程可用；托管分配与图像大小无关（帧与内存 owner 几个小对象）。</para>
+/// <para>纯托管、不调 native，任何线程可用；半透明轮廓复用池化行索引与区间缓冲，空间随图像高度和区间数增长。</para>
 /// </summary>
 public static class ImageAnnotationBurner
 {
@@ -60,17 +60,18 @@ public static class ImageAnnotationBurner
                 CopyPixels(lease.Memory.Span[..source.Length], pixels, source.PixelFormat, format);
             token.ThrowIfCancellationRequested();
 
-            var canvas = new Canvas(pixels, source.Width, source.Height, format);
+            var canvas = new Canvas(pixels, source.Width, source.Height, format, token);
             var items = annotations.Items;
             for (var i = 0; i < items.Count; i++)
             {
+                token.ThrowIfCancellationRequested();
                 switch (items[i])
                 {
                     case FilledAnnotation filled:
                         canvas.Fill(filled.Runs, filled.Color, filled.Opacity);
                         break;
                     case ContourAnnotation contour:
-                        canvas.Draw(contour.Contours, contour.Color, contour.LineWidth);
+                        canvas.Draw(contour.Contours, contour.Color, contour.LineWidth, contour.Opacity);
                         break;
                 }
             }
@@ -81,6 +82,7 @@ public static class ImageAnnotationBurner
                     canvas.Fill(filled.Runs, filled.Color, filled.Opacity);
             }
 
+            token.ThrowIfCancellationRequested();
             var frame = PooledImageFrame.Create(owner, source.Width, source.Height, stride, format, length);
             owner = null; // 成功后由帧管理，失败或取消仍由 finally 释放。
             return frame;
@@ -144,8 +146,96 @@ public static class ImageAnnotationBurner
         }
     }
 
+    // 同一标注只混色一次。每行最近区间原地扩展，离散区间通过池化数组下标串联。
+    private struct Coverage : IDisposable
+    {
+        private struct Segment { public int Left, Right, Next; }
+        private readonly int[] heads;
+        private Segment[] segments;
+        private int count, first, last;
+
+        public Coverage(int height)
+        {
+            heads = ArrayPool<int>.Shared.Rent(height);
+            heads.AsSpan(0, height).Clear();
+            segments = ArrayPool<Segment>.Shared.Rent(Math.Min(height + 1, 4096));
+            first = height;
+        }
+
+        public void Add(int row, int left, int right)
+        {
+            int head = heads[row];
+            if (head != 0)
+            {
+                ref var span = ref segments[head];
+                if (left <= span.Right + 1 && right >= span.Left - 1)
+                {
+                    span.Left = Math.Min(left, span.Left);
+                    span.Right = Math.Max(right, span.Right);
+                    return;
+                }
+            }
+            if (++count == segments.Length)
+            {
+                var grown = ArrayPool<Segment>.Shared.Rent(checked(count * 2));
+                segments.CopyTo(grown, 0);
+                ArrayPool<Segment>.Shared.Return(segments);
+                segments = grown;
+            }
+            segments[count] = new Segment { Left = left, Right = right, Next = head };
+            heads[row] = count;
+            first = Math.Min(first, row);
+            last = Math.Max(last, row);
+        }
+
+        public readonly void Paint(Canvas canvas, AnnotationColor color, byte alpha, CancellationToken token)
+        {
+            var pool = ArrayPool<(int Left, int Right)>.Shared;
+            var sorted = pool.Rent(16);
+            try
+            {
+                for (int y = first; y <= last; y++)
+                {
+                    if ((y & 255) == 0) token.ThrowIfCancellationRequested();
+                    int n = 0;
+                    for (int j = heads[y]; j != 0; j = segments[j].Next)
+                    {
+                        if (n == sorted.Length)
+                        {
+                            var grown = pool.Rent(checked(n * 2));
+                            sorted.CopyTo(grown, 0);
+                            pool.Return(sorted);
+                            sorted = grown;
+                        }
+                        sorted[n++] = (segments[j].Left, segments[j].Right);
+                    }
+                    if (n == 0) continue;
+                    if (n > 1) sorted.AsSpan(0, n).Sort();
+                    var (left, right) = sorted[0];
+                    for (int j = 1; j < n; j++)
+                    {
+                        if (sorted[j].Left > right + 1)
+                        {
+                            canvas.BlendRun(y, left, right, color, alpha);
+                            left = sorted[j].Left;
+                        }
+                        right = Math.Max(right, sorted[j].Right);
+                    }
+                    canvas.BlendRun(y, left, right, color, alpha);
+                }
+            }
+            finally { pool.Return(sorted); }
+        }
+
+        public readonly void Dispose()
+        {
+            ArrayPool<int>.Shared.Return(heads);
+            ArrayPool<Segment>.Shared.Return(segments);
+        }
+    }
+
     /// <summary>效果图的像素：按格式写颜色，所有写入都裁到图像以内。</summary>
-    private readonly ref struct Canvas(Span<byte> pixels, int width, int height, ImagePixelFormat format)
+    private readonly ref struct Canvas(Span<byte> pixels, int width, int height, ImagePixelFormat format, CancellationToken token)
     {
         private readonly Span<byte> pixels = pixels;
         private readonly int bytesPerPixel = format.BytesPerPixel();
@@ -158,15 +248,23 @@ public static class ImageAnnotationBurner
             var ends = runs.ColumnEnds;
             if (opacity == FilledAnnotation.Opaque)
             {
-                for (var i = 0; i < rows.Length; i++) FillRun(rows[i], starts[i], ends[i], color);
+                for (var i = 0; i < rows.Length; i++)
+                {
+                    if ((i & 255) == 0) token.ThrowIfCancellationRequested();
+                    FillRun(rows[i], starts[i], ends[i], color);
+                }
                 return;
             }
 
-            for (var i = 0; i < rows.Length; i++) BlendRun(rows[i], starts[i], ends[i], color, opacity);
+            for (var i = 0; i < rows.Length; i++)
+            {
+                if ((i & 255) == 0) token.ThrowIfCancellationRequested();
+                BlendRun(rows[i], starts[i], ends[i], color, opacity);
+            }
         }
 
         // 半透明：逐字节向叠加色混合。灰度输出时三个分量相等，按一个通道算。
-        private void BlendRun(int row, int start, int end, AnnotationColor color, byte opacity)
+        public void BlendRun(int row, int start, int end, AnnotationColor color, byte opacity)
         {
             if (!TryClip(row, ref start, ref end)) return;
             var line = pixels.Slice((row * width + start) * bytesPerPixel, (end - start + 1) * bytesPerPixel);
@@ -200,7 +298,28 @@ public static class ImageAnnotationBurner
         /// 每条折线逐段画：段先裁到图像外扩半个线宽的矩形里（远在图外的点不会让循环跑上亿步），
         /// 再沿段每走一个像素盖一次圆形笔刷。少于两个点的轮廓不画，与图像窗口一致。
         /// </summary>
-        public void Draw(ImageContourSet contours, AnnotationColor color, int lineWidth)
+        public void Draw(ImageContourSet contours, AnnotationColor color, int lineWidth, byte opacity)
+        {
+            if (opacity == 0) return;
+            if (opacity == 255)
+            {
+                Coverage unused = default;
+                Stroke<Direct>(contours, color, lineWidth, ref unused);
+                return;
+            }
+            var coverage = new Coverage(height);
+            try
+            {
+                Stroke<Coverage>(contours, color, lineWidth, ref coverage);
+                coverage.Paint(this, color, opacity, token);
+            }
+            finally { coverage.Dispose(); }
+        }
+
+        // 值类型泛型由 JIT 分别生成直接写入与收集覆盖的代码，像素循环没有运行时模式分支。
+        private readonly struct Direct { }
+
+        private void Stroke<T>(ImageContourSet contours, AnnotationColor color, int lineWidth, ref Coverage coverage) where T : struct
         {
             var brush = new Brush(lineWidth);
             Span<int> brushStarts = stackalloc int[lineWidth];
@@ -209,23 +328,100 @@ public static class ImageAnnotationBurner
             var margin = lineWidth;
             foreach (var contour in contours.Contours)
             {
+                token.ThrowIfCancellationRequested();
                 var points = contour.Points;
                 for (var p = 1; p < points.Count; p++)
                 {
+                    if ((p & 255) == 0) token.ThrowIfCancellationRequested();
                     var (x0, y0) = points[p - 1];
                     var (x1, y1) = points[p];
                     if (!ClipSegment(ref x0, ref y0, ref x1, ref y1, -margin, -margin, width - 1 + margin, height - 1 + margin))
                         continue;
+                    // 水平段的相邻采样必定连续，每行一次写完整区间，端点仍按像素中心取整。
+                    if (y0 == y1)
+                    {
+                        int top = (int)Math.Floor(y0 + .5) + brush.Low;
+                        int begin = (int)Math.Floor(Math.Min(x0, x1) + .5);
+                        int end = (int)Math.Floor(Math.Max(x0, x1) + .5);
+                        for (int b = 0; b < lineWidth; b++)
+                        {
+                            if (brushStarts[b] > brushEnds[b]) continue;
+                            int left = begin + brushStarts[b], right = end + brushEnds[b];
+                            if (typeof(T) == typeof(Direct)) FillRun(top + b, left, right, color);
+                            else if (TryClip(top + b, ref left, ref right)) coverage.Add(top + b, left, right);
+                        }
+                        continue;
+                    }
+                    // 垂直段按圆形笔刷单峰性每行一次写出精确并集区间，免去 O(L·W²) 重复覆盖。
+                    if (x0 == x1)
+                    {
+                        int col = (int)Math.Floor(x0 + .5);
+                        int topY = (int)Math.Floor(Math.Min(y0, y1) + .5);
+                        int bottomY = (int)Math.Floor(Math.Max(y0, y1) + .5);
+                        int rowStart = Math.Max(0, topY + brush.Low);
+                        int rowEnd = Math.Min(height - 1, bottomY + brush.Low + lineWidth - 1);
+                        int mid = (lineWidth - 1) >> 1;
+                        for (int r = rowStart; r <= rowEnd; r++)
+                        {
+                            if ((r & 2047) == 0) token.ThrowIfCancellationRequested();
+                            int bMin = Math.Max(0, r - brush.Low - bottomY);
+                            int bMax = Math.Min(lineWidth - 1, r - brush.Low - topY);
+                            int best = Math.Clamp(mid, bMin, bMax);
+                            if (brushStarts[best] > brushEnds[best]) continue;
+                            int left = col + brushStarts[best], right = col + brushEnds[best];
+                            if (typeof(T) == typeof(Direct)) FillRun(r, left, right, color);
+                            else if (TryClip(r, ref left, ref right)) coverage.Add(r, left, right);
+                        }
+                        continue;
+                    }
                     var dx = x1 - x0;
                     var dy = y1 - y0;
                     var steps = Math.Max(1, (int)Math.Ceiling(Math.Max(Math.Abs(dx), Math.Abs(dy))));
+                    int prevX = 0, prevY = 0;
+                    bool hasPrev = false;
                     for (var s = 0; s <= steps; s++)
                     {
+                        if ((s & 2047) == 0) token.ThrowIfCancellationRequested();
                         var x = (int)Math.Floor(x0 + dx * s / steps + 0.5);
                         var y = (int)Math.Floor(y0 + dy * s / steps + 0.5);
-                        for (var b = 0; b < lineWidth; b++)
-                            if (brushStarts[b] <= brushEnds[b])
-                                FillRun(y + brush.Low + b, x + brushStarts[b], x + brushEnds[b], color);
+                        if (hasPrev && x == prevX && y == prevY) continue;
+                        if (hasPrev && lineWidth > 1)
+                        {
+                            // 仅写入相对上一步圆盘的新增边界像素，把宽线斜段从 O(L·W²) 降至 O(L·W)。
+                            int stepY = y - prevY;
+                            for (var b = 0; b < lineWidth; b++)
+                            {
+                                if (brushStarts[b] > brushEnds[b]) continue;
+                                int row = y + brush.Low + b, left = x + brushStarts[b], right = x + brushEnds[b];
+                                int prevB = b + stepY;
+                                if ((uint)prevB < (uint)lineWidth && brushStarts[prevB] <= brushEnds[prevB])
+                                {
+                                    int prevLeft = prevX + brushStarts[prevB], prevRight = prevX + brushEnds[prevB];
+                                    if (left >= prevLeft && right <= prevRight) continue;
+                                    if (typeof(T) == typeof(Direct))
+                                    {
+                                        if (left < prevLeft) FillRun(row, left, Math.Min(right, prevLeft - 1), color);
+                                        if (right > prevRight) FillRun(row, Math.Max(left, prevRight + 1), right, color);
+                                        continue;
+                                    }
+                                }
+                                if (typeof(T) == typeof(Direct)) FillRun(row, left, right, color);
+                                else if (TryClip(row, ref left, ref right)) coverage.Add(row, left, right);
+                            }
+                        }
+                        else
+                        {
+                            for (var b = 0; b < lineWidth; b++)
+                                if (brushStarts[b] <= brushEnds[b])
+                                {
+                                    int row = y + brush.Low + b, left = x + brushStarts[b], right = x + brushEnds[b];
+                                    if (typeof(T) == typeof(Direct)) FillRun(row, left, right, color);
+                                    else if (TryClip(row, ref left, ref right)) coverage.Add(row, left, right);
+                                }
+                        }
+                        prevX = x;
+                        prevY = y;
+                        hasPrev = true;
                     }
                 }
             }

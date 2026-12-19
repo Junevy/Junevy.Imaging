@@ -71,7 +71,7 @@ public sealed class BasicGeometryPresenterTests
     {
         var canvas = new Canvas();
         var presenter = new BasicGeometryPresenter(canvas, (_, _, _) => { });
-        var item = Item(new RectangleGeometry(10, 20, 90, 60)) with { ColorArgb = 0x80112233 };
+        var item = Item(new RectangleGeometry(10, 20, 90, 60)) with { Style = new(Stroke: new(0x11, 0x22, 0x33), StrokeOpacity: 0x80) };
 
         presenter.Update(item, isSelected: false, canEdit: true, scale: 1);
         var outline = Assert.IsType<Rectangle>(Assert.Single(canvas.Children));

@@ -6,6 +6,9 @@ namespace Junevy.Imaging.Annotation;
 /// </summary>
 public static class OverlayPalette
 {
+    public static AnnotationColor RoiKeep { get; } = new(0x22, 0xC5, 0x5E);
+    public static AnnotationColor RoiReject { get; } = new(0xEF, 0x44, 0x44);
+
     /// <summary>处理域边界。</summary>
     public static AnnotationColor Domain { get; } = new(255, 0, 0);
 

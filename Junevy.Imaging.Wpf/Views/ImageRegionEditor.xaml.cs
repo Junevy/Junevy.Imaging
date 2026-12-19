@@ -81,7 +81,7 @@ public partial class ImageRegionEditor : UserControl
         set => SetValue(SessionProperty, value);
     }
 
-    /// <summary>可选覆盖在画布之上的自定义 UI 内容（如工具栏或状态条），不强迫任何外观或控件库。</summary>
+    /// <summary>覆盖在画布之上的自定义 UI 元素默认继承宿主 DataContext，不随会话的 CanEdit 整体禁用。</summary>
     public object? OverlayContent
     {
         get => GetValue(OverlayContentProperty);
@@ -210,7 +210,7 @@ public partial class ImageRegionEditor : UserControl
     private void SyncOverlayTransform()
     {
         if (SceneViewMapping.TryCreate(SceneView.ImagePart, SceneView.ActualWidth, SceneView.ActualHeight, out var mapping))
-            overlayTransform.Matrix = mapping.EdgeToView;
+            overlayTransform.Matrix = mapping.PixelCenterToView;
         else
             overlayTransform.Matrix = Matrix.Identity;
 
@@ -256,7 +256,7 @@ public partial class ImageRegionEditor : UserControl
         dragObject = item;
         session.BeginGeometryEdit(item);
         dragHandle = ResolveHandle(handle, item.Geometry, Keyboard.Modifiers);
-        dragStart = ToImagePoint(args.GetPosition(SceneView));
+        SceneView.TryWindowToPixelCenter(args.GetPosition(SceneView), out dragStart);
         CanvasHost.CaptureMouse();
     }
 
@@ -266,7 +266,7 @@ public partial class ImageRegionEditor : UserControl
         if (handle != nameof(RoiDragHandle.Move)) return handle;
         if (modifiers.HasFlag(ModifierKeys.Alt) && geometry is RotatedRectangleGeometry)
             return nameof(RoiDragHandle.Rotate);
-        if (modifiers.HasFlag(ModifierKeys.Shift) && geometry is RoiGeometry)
+        if (modifiers.HasFlag(ModifierKeys.Shift) && geometry is Junevy.Imaging.ROI.RectangleGeometry or RotatedRectangleGeometry or CircleGeometry)
             return geometry is CircleGeometry ? nameof(RoiDragHandle.Radius) : nameof(RoiDragHandle.BottomRight);
         return handle;
     }
@@ -285,12 +285,13 @@ public partial class ImageRegionEditor : UserControl
     private void CanvasHost_OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (Session is not { CanEdit: true } session) return;
-        var point = ToImagePoint(e.GetPosition(SceneView));
         if (session.HasCustomTool)
         {
             FinishGesture();
             CanvasHost.Focus();
-            if (session.BeginCustomTool(point))
+            // 未布局时沿用默认原点，仍把手势的接受权交给工具。
+            SceneView.TryWindowToPixelCenter(e.GetPosition(SceneView), out var center);
+            if (session.BeginCustomTool(center))
             {
                 gesture = Gesture.CustomTool;
                 CanvasHost.CaptureMouse();
@@ -302,6 +303,7 @@ public partial class ImageRegionEditor : UserControl
         if (session.MaskTarget is null || session.IsSelectionTool) return;
         CanvasHost.Focus();
         FinishGesture();
+        var point = ToImagePoint(e.GetPosition(SceneView));
         session.BeginStroke(point.X, point.Y);
         gesture = Gesture.Paint;
         CanvasHost.CaptureMouse();
@@ -316,10 +318,12 @@ public partial class ImageRegionEditor : UserControl
         switch (gesture)
         {
             case Gesture.CustomTool when leftPressed:
-                session.MoveCustomTool(ToImagePoint(e.GetPosition(SceneView)));
+                if (SceneView.TryWindowToPixelCenter(e.GetPosition(SceneView), out var toolCenter))
+                    session.MoveCustomTool(toolCenter);
                 break;
             case Gesture.DragObject when leftPressed && dragObject is not null:
-                session.DragGeometry(dragObject, dragHandle, dragStart, ToImagePoint(e.GetPosition(SceneView)));
+                if (SceneView.TryWindowToPixelCenter(e.GetPosition(SceneView), out var currentCenter))
+                    session.DragGeometry(dragObject, dragHandle, dragStart, currentCenter);
                 break;
             case Gesture.Paint when leftPressed:
                 var point = ToImagePoint(e.GetPosition(SceneView));

@@ -5,6 +5,44 @@ namespace Junevy.Imaging.Tests;
 public sealed class MaskBrushEditorTests
 {
     [Fact]
+    public void CachedRuns_MatchFullScanAcrossEditsAndHistory()
+    {
+        using var editor = new MaskBrushEditor(137, 81);
+        void Verify()
+        {
+            var full = EditorRegionEvaluator.EvaluateRuns(editor.Width, editor.Height,
+                binaryBrushPixels: editor.Memory.Span, brushMode: BrushCombineMode.BrushOnly);
+            var actual = editor.GetRuns();
+            Assert.Same(actual, editor.GetRuns());
+            Assert.True(full.Rows.SequenceEqual(actual.Rows));
+            Assert.True(full.ColumnStarts.SequenceEqual(actual.ColumnStarts));
+            Assert.True(full.ColumnEnds.SequenceEqual(actual.ColumnEnds));
+        }
+        Verify();
+        editor.BeginStroke(2, 4, 12, BrushMode.Paint);
+        editor.ContinueStroke(100, 72);
+        editor.EndStroke();
+        Verify();
+        editor.BeginStroke(50, 38, 18, BrushMode.Erase);
+        Verify();
+        editor.CancelStroke();
+        Verify();
+        editor.Clear();
+        Verify();
+        editor.History.Undo();
+        Verify();
+        editor.History.Redo();
+        Verify();
+        Assert.Same(Region.ImageRuns.Empty, editor.GetRuns());
+        Assert.Throws<OperationCanceledException>(() =>
+        {
+            editor.History.Undo();
+            editor.GetRuns(new CancellationToken(true));
+        });
+        Verify();
+    }
+
+    [Fact]
     public void FastStroke_IsContinuousClippedAndReportsSmallestDirtyRectangle()
     {
         using var editor = new MaskBrushEditor(12, 7);

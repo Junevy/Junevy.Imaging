@@ -19,7 +19,7 @@ public interface IEditorGeometryAdapter
 }
 
 /// <summary>
-/// 按几何类型查找显示与拖动适配器；默认支持矩形、旋转矩形和圆。
+/// 按几何类型查找显示与拖动适配器；默认支持矩形、旋转矩形、圆、多边形及测量形状。
 /// </summary>
 public sealed class GeometryToolRegistry
 {
@@ -31,6 +31,8 @@ public sealed class GeometryToolRegistry
         Register<RotatedRectangleGeometry>(basic);
         Register<CircleGeometry>(basic);
 
+        Register<PolygonGeometry>(new PolygonGeometryAdapter());
+
         var measure = new MeasureShapeGeometryAdapter();
         Register<MeasureCircleGeometry>(measure);
         Register<MeasureArcGeometry>(measure);
@@ -40,6 +42,7 @@ public sealed class GeometryToolRegistry
         => adapters[typeof(T)] = adapter ?? throw new ArgumentNullException(nameof(adapter));
     public IEditorGeometryAdapter Get(EditorGeometry geometry)
         => adapters.TryGetValue(geometry.GetType(), out var adapter) ? adapter
+            : geometry is PolygonGeometry ? adapters[typeof(PolygonGeometry)]
             : throw new NotSupportedException($"未注册几何工具：{geometry.GetType().Name}");
 
     /// <summary>基本 ROI 的显示与几何拖动适配，不依赖具体训练算子。</summary>

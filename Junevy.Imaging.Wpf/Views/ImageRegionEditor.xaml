@@ -3,13 +3,13 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="clr-namespace:Junevy.Imaging.Wpf.Views">
-    <Grid x:Name="EditorRoot">
-        <Border
-            x:Name="Viewport"
-            Background="Transparent"
-            ClipToBounds="True"
-            IsEnabled="{Binding CanEdit}">
-            <Grid>
+    <Grid>
+        <Grid x:Name="EditorRoot">
+            <Border
+                x:Name="Viewport"
+                Background="Transparent"
+                ClipToBounds="True"
+                IsEnabled="{Binding CanEdit}">
                 <Grid
                     x:Name="CanvasHost"
                     Background="Transparent"
@@ -37,12 +37,15 @@
                         VerticalAlignment="Top"
                         IsHitTestVisible="True" />
                 </Grid>
+            </Border>
+        </Grid>
 
-                <!-- 可选叠加槽位：调用方可在此自由叠加自定义工具栏或 HUD，本控件不内置任何具体 UI 皮肤。 -->
-                <ContentPresenter
-                    Panel.ZIndex="3"
-                    Content="{Binding OverlayContent, RelativeSource={RelativeSource AncestorType=local:ImageRegionEditor}}" />
-            </Grid>
-        </Border>
+        <!-- 让工具栏成为逻辑子元素，未选中的标签页也能继承宿主上下文。 -->
+        <ContentControl
+            Panel.ZIndex="3"
+            Focusable="False"
+            HorizontalContentAlignment="Stretch"
+            VerticalContentAlignment="Stretch"
+            Content="{Binding OverlayContent, RelativeSource={RelativeSource AncestorType=local:ImageRegionEditor}}" />
     </Grid>
 </UserControl>

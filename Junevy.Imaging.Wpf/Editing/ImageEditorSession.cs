@@ -112,13 +112,15 @@ public sealed partial class ImageEditorSession : EditorBinding, IDisposable
         EndStroke();
         EndGeometryEdit();
         var roiSet = EditorRegionEvaluator.BuildRoiSet(Objects, purposeSelector);
-        var brushSpan = BrushEditor is { } brush ? brush.Memory.Span : default;
         var domainRuns = DomainIndex is { } idx ? idx.Runs : null;
+        if (BrushEditor is { } brush)
+            return EditorRegionEvaluator.EvaluateBrush(brush, roiSet, brushMode, domainRuns,
+                emptyRoiMeansFullImage, cancellationToken);
         return EditorRegionEvaluator.EvaluateRuns(
             image.Width,
             image.Height,
             roiSet,
-            brushSpan,
+            default,
             brushMode,
             domainRuns,
             emptyRoiMeansFullImage,
@@ -404,9 +406,14 @@ public sealed partial class ImageEditorSession : EditorBinding, IDisposable
     {
         if (!CanEdit) return;
         var updated = original with { Geometry = GeometryTools.Get(original.Geometry).Drag(original.Geometry, handle, start, current) };
-        if (gestureOriginal is null) ReplaceObject(updated);
+        if (gestureOriginal is null) ReplaceObject(CommitGeometry(updated));
+        else if (updated == Find(original.Id)) return;
         else ApplyObject(updated);
     }
+
+    private static EditorObject CommitGeometry(EditorObject item)
+        => item.Geometry is PolygonGeometry { Vertices: PolygonGeometry.VertexOffset } polygon
+            ? item with { Geometry = polygon.Materialize() } : item;
 
     public void EndGeometryEdit(bool cancel = false)
     {
@@ -414,8 +421,10 @@ public sealed partial class ImageEditorSession : EditorBinding, IDisposable
         gestureOriginal = null;
         if (cancel) { ApplyObject(original); return; }
         var final = Find(original.Id);
-        if (final is not null && final != original)
-            History.RecordApplied(new DelegateEditAction(() => ApplyObject(original), () => ApplyObject(final)));
+        if (final is null || final == original) return;
+        var snapshot = CommitGeometry(final);
+        if (!ReferenceEquals(final, snapshot)) ApplyObject(snapshot);
+        History.RecordApplied(new DelegateEditAction(() => ApplyObject(original), () => ApplyObject(snapshot)));
     }
 
     private EditorCommand AddShapeCommand(RoiShape shape, string name, Func<RoiGeometry> createDefault)

@@ -22,6 +22,9 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        var starTool = new StarAdapter();
+        Viewer.GeometryTools.Register<Star>(starTool);
+        EditorSession.GeometryTools.Register<Star>(starTool);
         DataContext = this;
 
         Loaded += OnLoaded;
@@ -38,9 +41,12 @@ public partial class MainWindow : Window
         RefreshViewerScene(null, null);
         Viewer.FitToWindow();
 
-        await EditorSession.SetImageAsync(currentFrame);
+        // 编辑页始终持有独立的 Mono8 租约，显示页换彩色底图不会使编辑页失效。
+        editorFrame = ImageFrameSharing.Share(currentFrame);
+        await EditorSession.SetImageAsync(editorFrame);
         EditorSession.SetBrushMask();
         EditorSession.CanEdit = true;
+        LoadNeighbors();
     }
 
     private void OnDraftCommitted(RoiGeometry geometry)
@@ -107,7 +113,10 @@ public partial class MainWindow : Window
     private void OnClosed(object? sender, EventArgs e)
     {
         DraftController.Dispose();
+        PreviewView.Dispose();
+        ReleasePreview();
         EditorSession.Dispose();
+        editorFrame?.Dispose();
         Viewer.Dispose();
         currentRegion?.Dispose();
         sampleDomain?.Dispose();

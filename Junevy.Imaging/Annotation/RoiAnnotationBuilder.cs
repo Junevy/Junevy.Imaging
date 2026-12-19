@@ -9,8 +9,8 @@ namespace Junevy.Imaging.Annotation;
 /// </summary>
 public static class RoiAnnotationBuilder
 {
-    public static AnnotationColor DefaultKeepColor { get; } = new(0, 255, 0);
-    public static AnnotationColor DefaultRejectColor { get; } = new(255, 0, 0);
+    public static AnnotationColor DefaultKeepColor => OverlayPalette.RoiKeep;
+    public static AnnotationColor DefaultRejectColor => OverlayPalette.RoiReject;
 
     /// <summary>把启用的 ROI 集合转换为轮廓叠加项并追加到 <paramref name="target"/>。</summary>
     public static void AppendContours(
@@ -61,6 +61,14 @@ public static class RoiAnnotationBuilder
                     Map(r.HalfWidth, r.HalfHeight), Map(-r.HalfWidth, r.HalfHeight), p0
                 ]);
             }
+
+            case CustomRoiGeometry custom:
+                var points = custom.Outline;
+                if (points.Count < 3) throw new ArgumentException("自定义轮廓至少需要三个顶点。");
+                return new ImageContour(points.Append(points[0]));
+
+            case PolygonGeometry polygon:
+                return new ImageContour(polygon.Vertices.Append(polygon.Vertices[0]));
 
             case CircleGeometry c:
             {

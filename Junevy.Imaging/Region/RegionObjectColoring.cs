@@ -64,6 +64,13 @@ public static class RegionObjectColoring
     /// 结果只取决于对象及其次序，同一组对象每次分到的颜色相同。
     /// </summary>
     public static int[] Assign(IReadOnlyList<ImageRuns> objects, int colorCount)
+        => AssignConstrained(objects, colorCount, default, default);
+
+    internal readonly record struct ColorConstraint(uint FixedColors, bool FullySpecified);
+
+    // 每个对象的可见固定色用位集表达，自动色仍按原邻接顺序选择。
+    internal static int[] AssignConstrained(IReadOnlyList<ImageRuns> objects, int colorCount,
+        ReadOnlySpan<ColorConstraint> pinned, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(objects);
         ArgumentOutOfRangeException.ThrowIfLessThan(colorCount, 1);
@@ -79,18 +86,48 @@ public static class RegionObjectColoring
             return colors;
         }
 
-        var boxes = new Box[count];
-        for (var i = 0; i < count; i++)
-            boxes[i] = BoxOf(objects[i]);
+        // 若所有对象均已显式指定全部可见通道，无需构建邻接图直接返回占位色号。
+        if (!pinned.IsEmpty)
+        {
+            bool anyAuto = false;
+            for (var i = 0; i < count; i++)
+                if (!pinned[i].FullySpecified) { anyAuto = true; break; }
+            if (!anyAuto) return colors;
+        }
 
-        var neighbors = new List<int>?[count];
+        // 按外接框上边界排序做扫描线剪枝，仅对纵向距离 <= NeighborDistance 的对象对检测横框与行程邻接。
+        var boxes = new Box[count];
+        Span<(int Top, int Index)> byTop = stackalloc (int, int)[count];
         for (var i = 0; i < count; i++)
         {
-            for (var j = i + 1; j < count; j++)
+            boxes[i] = BoxOf(objects[i]);
+            byTop[i] = (boxes[i].Top, i);
+        }
+        byTop.Sort();
+
+        var neighbors = new List<int>?[count];
+        for (var pi = 0; pi < count; pi++)
+        {
+            token.ThrowIfCancellationRequested();
+            var a = byTop[pi].Index;
+            var boxA = boxes[a];
+            if (boxA.Bottom < boxA.Top) continue;
+            var maxTop = (long)boxA.Bottom + NeighborDistance;
+            for (var pj = pi + 1; pj < count; pj++)
             {
-                if (!BoxesNear(boxes[i], boxes[j]) || !RunsNear(objects[i], objects[j], boxes[j])) continue;
-                (neighbors[i] ??= []).Add(j);
-                (neighbors[j] ??= []).Add(i);
+                var b = byTop[pj].Index;
+                var boxB = boxes[b];
+                if (boxB.Top > maxTop) break;
+                if (boxB.Bottom < boxB.Top) continue;
+                if ((long)boxA.Left - NeighborDistance > boxB.Right || (long)boxB.Left - NeighborDistance > boxA.Right) continue;
+                // 两个全固定色对象互不影响自动色选择与自动对象的度数，跳过其行程比较。
+                if (!pinned.IsEmpty && pinned[a].FullySpecified && pinned[b].FullySpecified) continue;
+                var near = objects[a].Count <= objects[b].Count
+                    ? RunsNear(objects[a], objects[b], boxB)
+                    : RunsNear(objects[b], objects[a], boxA);
+                if (!near) continue;
+                (neighbors[a] ??= []).Add(b);
+                (neighbors[b] ??= []).Add(a);
             }
         }
 
@@ -107,11 +144,23 @@ public static class RegionObjectColoring
         var usage = new int[colorCount];
         foreach (var node in order)
         {
+            // 没有可见的自动通道，保留占位色号供统一解析接口使用。
+            if (!pinned.IsEmpty && pinned[node].FullySpecified)
+            {
+                colors[node] = 0;
+                continue;
+            }
             Array.Clear(usage);
             if (neighbors[node] is { } list)
             {
                 foreach (var other in list)
                 {
+                    if (!pinned.IsEmpty)
+                    {
+                        for (uint bits = pinned[other].FixedColors; bits != 0; bits &= bits - 1)
+                            usage[System.Numerics.BitOperations.TrailingZeroCount(bits)]++;
+                        if (pinned[other].FullySpecified) continue;
+                    }
                     if (colors[other] >= 0) usage[colors[other]]++;
                 }
             }
@@ -162,11 +211,6 @@ public static class RegionObjectColoring
 
         return new Box(runs.Rows[0], runs.Rows[^1], left, right);
     }
-
-    private static bool BoxesNear(Box a, Box b)
-        => a.Bottom >= a.Top && b.Bottom >= b.Top
-           && a.Top - NeighborDistance <= b.Bottom && b.Top - NeighborDistance <= a.Bottom
-           && a.Left - NeighborDistance <= b.Right && b.Left - NeighborDistance <= a.Right;
 
     /// <summary>
     /// 行程级邻接判断：<paramref name="a"/> 的每一行（只看 <paramref name="bBox"/> 上下扩展后的行）与 <paramref name="b"/>

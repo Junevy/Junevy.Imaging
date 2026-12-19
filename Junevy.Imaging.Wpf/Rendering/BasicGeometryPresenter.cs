@@ -24,7 +24,6 @@ internal sealed class BasicGeometryPresenter(Canvas canvas, Action<EditorObject,
         (RoiDragHandle.BottomRight, 1, 1), (RoiDragHandle.Bottom, 0, 1),
         (RoiDragHandle.BottomLeft, -1, 1), (RoiDragHandle.Left, -1, 0)
     ];
-    private static readonly DoubleCollection DisabledDash = CreateDash();
 
     private readonly List<Shape> handles = [];
     private readonly RotateTransform rotation = new();
@@ -32,8 +31,7 @@ internal sealed class BasicGeometryPresenter(Canvas canvas, Action<EditorObject,
     private EditorObject? current;
     // 当前这组手柄是为哪种形状建的；None 表示没有手柄（未选中或不可编辑）。
     private RoiShape handleKind;
-    private uint? color;
-    private uint? fillColor;
+    private readonly EditorShapeStyle style = new();
     private PathGeometry? arcGeometry;
 
     public void Update(EditorObject item, bool isSelected, bool canEdit, double scale)
@@ -44,7 +42,7 @@ internal sealed class BasicGeometryPresenter(Canvas canvas, Action<EditorObject,
         var box = Box.Of(item.Geometry);
         var shape = EnsureOutline(item.Geometry is CircleGeometry);
         PlaceOutline(shape, box, item.Geometry is RotatedRectangleGeometry);
-        StyleOutline(shape, item, isSelected, canEdit, scale);
+        style.Apply(shape, item, isSelected, canEdit, scale);
         EnsureHandles(isSelected && canEdit ? ((RoiGeometry)item.Geometry).Shape : RoiShape.None);
         PlaceHandles(box, scale);
     }
@@ -57,8 +55,6 @@ internal sealed class BasicGeometryPresenter(Canvas canvas, Action<EditorObject,
         outline = circle ? new Ellipse() : new Rectangle();
         outline.MouseDown += (_, args) => Press(RoiDragHandle.Move, args);
         canvas.Children.Insert(0, outline);
-        color = null;
-        fillColor = null;
         return outline;
     }
 
@@ -73,38 +69,6 @@ internal sealed class BasicGeometryPresenter(Canvas canvas, Action<EditorObject,
         rotation.CenterX = box.HalfWidth;
         rotation.CenterY = box.HalfHeight;
         shape.RenderTransform = rotated ? rotation : Transform.Identity;
-    }
-
-    private void StyleOutline(Shape shape, EditorObject item, bool isSelected, bool canEdit, double scale)
-    {
-        if (color != item.ColorArgb)
-        {
-            color = item.ColorArgb;
-            var brush = new SolidColorBrush(Color.FromArgb(
-                (byte)(item.ColorArgb >> 24), (byte)(item.ColorArgb >> 16), (byte)(item.ColorArgb >> 8), (byte)item.ColorArgb));
-            brush.Freeze();
-            shape.Stroke = brush;
-        }
-        shape.StrokeThickness = (isSelected ? 2 : 1.25) / scale;
-        shape.StrokeDashArray = item.Enabled ? null : DisabledDash;
-        shape.Opacity = item.Enabled ? 1 : .35;
-        // FillArgb 为 0 时用透明填充（保证图形内部仍可点中）；非 0 时用半透明填充区分区域绘制与普通 ROI。
-        if (fillColor != item.FillArgb)
-        {
-            fillColor = item.FillArgb;
-            if (item.FillArgb == 0)
-            {
-                shape.Fill = Brushes.Transparent;
-            }
-            else
-            {
-                var fillBrush = new SolidColorBrush(Color.FromArgb(
-                    (byte)(item.FillArgb >> 24), (byte)(item.FillArgb >> 16), (byte)(item.FillArgb >> 8), (byte)item.FillArgb));
-                fillBrush.Freeze();
-                shape.Fill = fillBrush;
-            }
-        }
-        shape.Cursor = canEdit ? Cursors.SizeAll : Cursors.Arrow;
     }
 
     // 手柄只在形状种类变化时重建：圆 1 个半径手柄；矩形 8 个缩放手柄；旋转矩形再加旋转弧线。
@@ -192,13 +156,6 @@ internal sealed class BasicGeometryPresenter(Canvas canvas, Action<EditorObject,
     private void Press(RoiDragHandle handle, MouseButtonEventArgs args)
     {
         if (args.ChangedButton == MouseButton.Left) selected(current!, handle, args);
-    }
-
-    private static DoubleCollection CreateDash()
-    {
-        var result = new DoubleCollection([3, 2]);
-        result.Freeze();
-        return result;
     }
 
     /// <summary>三种基本几何的统一描述：中心、半宽、半高与 HALCON 角度（非旋转矩形为 0）。</summary>

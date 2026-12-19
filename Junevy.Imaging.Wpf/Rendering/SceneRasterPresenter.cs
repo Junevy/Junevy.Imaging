@@ -38,7 +38,8 @@ internal sealed class SceneRasterPresenter : IDisposable
         int OutX1,
         int OutY1,
         bool Fill,
-        bool DimOutside);
+        bool DimOutside,
+        byte Opacity = 255);
 
     private readonly record struct PreparedFilled(
         IndexedImageRuns Runs,
@@ -132,7 +133,7 @@ internal sealed class SceneRasterPresenter : IDisposable
             var domainRuns = overlays.Domain;
             var regionRuns = overlays.Regions;
             var filledAnnotations = overlays.Filled;
-            var hasOutline = domainRuns.Count > 0 || (!fillRegions && regionRuns.Count > 0);
+            var hasOutline = overlays.NeedsScreenOutline(fillRegions);
             var maxScale = hasOutline ? double.PositiveInfinity : 1;
             var domainBgra = ToOpaqueBgra(OverlayPalette.Domain);
             var hasFrame = lease is not null;
@@ -185,9 +186,9 @@ internal sealed class SceneRasterPresenter : IDisposable
                         for (var i = 0; i < regionRuns.Count; i++)
                         {
                             var layer = regionRuns[i];
-                            if (TryPrepareRegion(layer.Runs, ToOpaqueBgra(layer.Color), fill: fillRegions, dimOutside: false,
+                            if (TryPrepareRegion(layer.Runs, ToOpaqueBgra(layer.Color), fill: fillRegions || layer.Solid, dimOutside: false,
                                     plan, reduced, columnsSpan, rowsSpan, out var item))
-                                preparedRegions[regionCount++] = item;
+                                preparedRegions[regionCount++] = item with { Opacity = layer.Opacity };
                         }
 
                         var filledCount = 0;
@@ -422,7 +423,7 @@ internal sealed class SceneRasterPresenter : IDisposable
         {
             ref readonly var layer = ref regions[i];
             if (layer.OutY1 < bandY0 || layer.Y0 > bandY1) continue;
-            DrawRegionBand(buffer, backStride, plan, ctx.Reduced, columns, rows, in layer, bandY0, bandY1, scratch);
+            DrawRegionBand(buffer, backStride, plan, ctx.Reduced, ctx.HasFrame, columns, rows, in layer, bandY0, bandY1, scratch);
         }
 
         // 4. 填充类图形叠加（按次序，支持不透明度混合）
@@ -442,6 +443,138 @@ internal sealed class SceneRasterPresenter : IDisposable
         }
     }
 
+    // 使用 16 位精确移位恒等式 ((v + 128) + ((v + 128) >> 8)) >> 8 == (v + 127) / 255，一次混合 8 个不透明 Bgra32 像素。
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void Blend8OverOpaque(ref uint target, Vector256<ushort> vInv, Vector256<ushort> vSrc)
+    {
+        ref byte bytes = ref Unsafe.As<uint, byte>(ref target);
+        var raw = Vector256.LoadUnsafe(ref bytes);
+        var (lo, hi) = Vector256.Widen(raw);
+        var uLo = lo * vInv + vSrc;
+        var uHi = hi * vInv + vSrc;
+        var rLo = (uLo + (uLo >>> 8)) >>> 8;
+        var rHi = (uHi + (uHi >>> 8)) >>> 8;
+        Vector256.Narrow(rLo, rHi).StoreUnsafe(ref bytes);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static unsafe void DrawSolidBand(byte* buffer, int stride, ViewportRasterizer.RasterPlan plan,
+        bool reduced, bool opaqueTarget, ReadOnlySpan<int> columns, ReadOnlySpan<int> rows, in PreparedRegion layer,
+        int startY, int endY, byte[] scratch)
+    {
+        var runs = layer.Runs;
+        var color = layer.Color;
+        var x0 = layer.X0;
+        var wSpan = layer.X1 - x0 + 1;
+        // 每个行带只分派一次，实心覆盖与半透明混色各自走独立热循环。
+        if (layer.Opacity != 255)
+        {
+            var alpha = layer.Opacity;
+            var cov = scratch.AsSpan(0, wSpan);
+            if (opaqueTarget)
+            {
+                byte r = (byte)(color >> 16), g = (byte)(color >> 8), b = (byte)color;
+                var vInv = Vector256.Create((ushort)(255 - alpha));
+                ushort pb = (ushort)(b * alpha + 128), pg = (ushort)(g * alpha + 128),
+                    pr = (ushort)(r * alpha + 128), pa = (ushort)(255 * alpha + 128);
+                var vSrc = Vector256.Create(pb, pg, pr, pa, pb, pg, pr, pa, pb, pg, pr, pa, pb, pg, pr, pa);
+                for (var y = startY; y <= endY; y++)
+                {
+                    SampleRow(runs, plan, reduced, columns, rows, x0, y, cov);
+                    var dst = new Span<uint>(buffer + (nint)y * stride, plan.RasterWidth);
+                    int k = 0;
+                    if (Vector256.IsHardwareAccelerated)
+                    {
+                        for (; k <= wSpan - 32; k += 32)
+                        {
+                            var samples = Vector256.LoadUnsafe(ref cov[k]);
+                            uint mask = ~Vector256.Equals(samples, Vector256<byte>.Zero).ExtractMostSignificantBits();
+                            if (mask == 0) continue;
+                            if (mask == uint.MaxValue)
+                            {
+                                ref uint target = ref dst[x0 + k];
+                                Blend8OverOpaque(ref target, vInv, vSrc);
+                                Blend8OverOpaque(ref Unsafe.Add(ref target, 8), vInv, vSrc);
+                                Blend8OverOpaque(ref Unsafe.Add(ref target, 16), vInv, vSrc);
+                                Blend8OverOpaque(ref Unsafe.Add(ref target, 24), vInv, vSrc);
+                            }
+                            else
+                            {
+                                for (; mask != 0; mask &= mask - 1)
+                                {
+                                    int idx = x0 + k + System.Numerics.BitOperations.TrailingZeroCount(mask);
+                                    dst[idx] = ViewportRasterizer.BlendOverOpaque(dst[idx], r, g, b, alpha);
+                                }
+                            }
+                        }
+                    }
+                    for (; k < wSpan; k++)
+                        if (cov[k] != 0)
+                            dst[x0 + k] = ViewportRasterizer.BlendOverOpaque(dst[x0 + k], r, g, b, alpha);
+                }
+                return;
+            }
+
+            // 无底图直通 Alpha 路径：同样按 32 字节位掩码跳过全空块，仅处理被覆盖像素。
+            for (var y = startY; y <= endY; y++)
+            {
+                SampleRow(runs, plan, reduced, columns, rows, x0, y, cov);
+                var dst = new Span<uint>(buffer + (nint)y * stride, plan.RasterWidth);
+                int k = 0;
+                if (Vector256.IsHardwareAccelerated)
+                {
+                    for (; k <= wSpan - 32; k += 32)
+                    {
+                        var samples = Vector256.LoadUnsafe(ref cov[k]);
+                        uint mask = ~Vector256.Equals(samples, Vector256<byte>.Zero).ExtractMostSignificantBits();
+                        for (; mask != 0; mask &= mask - 1)
+                        {
+                            int idx = x0 + k + System.Numerics.BitOperations.TrailingZeroCount(mask);
+                            dst[idx] = BlendRegion(dst[idx], color, alpha);
+                        }
+                    }
+                }
+                for (; k < wSpan; k++)
+                    if (cov[k] != 0)
+                        dst[x0 + k] = BlendRegion(dst[x0 + k], color, alpha);
+            }
+            return;
+        }
+
+        {
+            var cov = scratch.AsSpan(0, wSpan);
+            var solid = Vector256.Create(color);
+            for (var y = startY; y <= endY; y++)
+            {
+                SampleRow(runs, plan, reduced, columns, rows, x0, y, cov);
+                var dst = new Span<uint>(buffer + (nint)y * stride, plan.RasterWidth);
+                // 连续覆盖和空白块直接批量处理，混合块仍按原始覆盖逐像素写入。
+                int k = 0;
+                if (Vector256.IsHardwareAccelerated)
+                {
+                    for (; k <= wSpan - 32; k += 32)
+                    {
+                        var samples = Vector256.LoadUnsafe(ref cov[k]);
+                        uint mask = ~Vector256.Equals(samples, Vector256<byte>.Zero).ExtractMostSignificantBits();
+                        if (mask == uint.MaxValue)
+                        {
+                            // k + 32 不超过覆盖宽度，连续写入四个 8 像素块，避免逐块调用 Span.Fill。
+                            ref uint target = ref dst[x0 + k];
+                            solid.StoreUnsafe(ref target);
+                            solid.StoreUnsafe(ref target, 8);
+                            solid.StoreUnsafe(ref target, 16);
+                            solid.StoreUnsafe(ref target, 24);
+                        }
+                        else for (; mask != 0; mask &= mask - 1)
+                            dst[x0 + k + System.Numerics.BitOperations.TrailingZeroCount(mask)] = color;
+                    }
+                }
+                for (; k < wSpan; k++)
+                    if (cov[k] != 0) dst[x0 + k] = color;
+            }
+        }
+    }
+
     /// <summary>
     /// 在行带 <c>[bandY0..bandY1]</c> 内以“拉式”边界判定绘制单个区域图层：
     /// 仅在 <c>[x0..x1] × [y0..y1]</c> 内定义边界标志 <c>E</c>（外侧恒 0），输出像素 <c>(x, y)</c>
@@ -453,6 +586,7 @@ internal sealed class SceneRasterPresenter : IDisposable
         int stride,
         ViewportRasterizer.RasterPlan plan,
         bool reduced,
+        bool opaqueTarget,
         ReadOnlySpan<int> columns,
         ReadOnlySpan<int> rows,
         in PreparedRegion layer,
@@ -480,17 +614,7 @@ internal sealed class SceneRasterPresenter : IDisposable
 
         if (layer.Fill)
         {
-            var cov = scratch.AsSpan(0, wSpan);
-            for (var y = startY; y <= endY; y++)
-            {
-                SampleRow(runs, plan, reduced, columns, rows, x0, y, cov);
-                var dst = new Span<uint>(buffer + (nint)y * stride, plan.RasterWidth);
-                for (var k = 0; k < wSpan; k++)
-                {
-                    if (cov[k] != 0)
-                        dst[x0 + k] = color;
-                }
-            }
+            DrawSolidBand(buffer, stride, plan, reduced, opaqueTarget, columns, rows, layer, startY, endY, scratch);
             return;
         }
 
@@ -847,6 +971,18 @@ internal sealed class SceneRasterPresenter : IDisposable
 
     private static uint ToOpaqueBgra(AnnotationColor color)
         => 0xFF000000u | ((uint)color.Red << 16) | ((uint)color.Green << 8) | color.Blue;
+
+    // 独立区域没有底图，Bgra32 保留直通 Alpha；有底图时沿用整数混色快路径。
+    private static uint BlendRegion(uint dst, uint src, byte alpha)
+    {
+        int da = (int)(dst >> 24);
+        if (da == 255)
+            return ViewportRasterizer.BlendOverOpaque(dst, (byte)(src >> 16), (byte)(src >> 8), (byte)src, alpha);
+        if (da == 0) return (src & 0xffffff) | ((uint)alpha << 24);
+        int a = alpha * 255, b = da * (255 - alpha), total = a + b;
+        uint Channel(int shift) => (uint)(((byte)(src >> shift) * a + (byte)(dst >> shift) * b + total / 2) / total);
+        return ((uint)((total + 127) / 255) << 24) | (Channel(16) << 16) | (Channel(8) << 8) | Channel(0);
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static unsafe void DrawFilledAnnotationBand(

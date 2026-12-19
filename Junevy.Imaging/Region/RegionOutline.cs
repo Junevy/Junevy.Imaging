@@ -17,14 +17,12 @@ public static class RegionOutline
     private readonly record struct RowSlice(int Row, int StartIndex, int Count);
     private readonly record struct DiskRow(int DeltaRow, int DeltaColStart, int DeltaColEnd);
 
-    private readonly struct IntervalComparer : IComparer<Interval>
+    // 缓存比较委托，避免泛型比较器在每个输出行上装箱并创建委托。
+    private static readonly Comparison<Interval> CompareIntervals = static (x, y) =>
     {
-        public int Compare(Interval x, Interval y)
-        {
-            var cmp = x.Start.CompareTo(y.Start);
-            return cmp != 0 ? cmp : x.End.CompareTo(y.End);
-        }
-    }
+        int order = x.Start.CompareTo(y.Start);
+        return order != 0 ? order : x.End.CompareTo(y.End);
+    };
 
     /// <summary>
     /// 基于 <see cref="ArrayPool{T}"/> 的可增长行程输出构造器：
@@ -136,12 +134,15 @@ public static class RegionOutline
         ArgumentOutOfRangeException.ThrowIfLessThan(lineWidth, 1);
 
         var union = await region.ReadUnionRunsAsync(cancellationToken).ConfigureAwait(false);
-        return Outline(union, lineWidth);
+        return Outline(union, lineWidth, cancellationToken);
     }
 
     /// <summary>对给定行程计算内边界，并在 <paramref name="lineWidth"/> 大于 1 时按圆形结构元膨胀。</summary>
-    public static ImageRuns Outline(ImageRuns runs, int lineWidth)
+    public static ImageRuns Outline(ImageRuns runs, int lineWidth) => Outline(runs, lineWidth, default);
+
+    public static ImageRuns Outline(ImageRuns runs, int lineWidth, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(runs);
         ArgumentOutOfRangeException.ThrowIfLessThan(lineWidth, 1);
 
@@ -151,13 +152,50 @@ public static class RegionOutline
         }
 
         var canonical = RegionRunsAlgebra.Normalize(runs);
-        var boundary = ComputeInnerBoundary(canonical);
+        var boundary = ComputeInnerBoundary(canonical, token);
         if (lineWidth == 1 || boundary.Count == 0)
         {
             return boundary;
         }
 
-        return DilateCircle(boundary, lineWidth / 2.0);
+        return DilateCircle(boundary, lineWidth / 2.0, token);
+    }
+
+    // 1:1 默认显示按四邻域取边，再向右、向下各复制一次。两路有序游程线性归并，不补右下角。
+    internal static ImageRuns ScreenOutline(ImageRuns runs, CancellationToken token)
+    {
+        var edge = ComputeInnerBoundary(RegionRunsAlgebra.Normalize(runs), token, inset: 0);
+        if (edge.Count == 0) return edge;
+        var rows = edge.Rows;
+        var starts = edge.ColumnStarts;
+        var ends = edge.ColumnEnds;
+        var result = new PooledRunsBuilder(Math.Min(edge.Count, 4096));
+        try
+        {
+            int row = 0, left = 0, right = 0;
+            bool pending = false;
+            for (int i = 0, j = 0; i < edge.Count || j < edge.Count;)
+            {
+                if (((i + j) & 1023) == 0) token.ThrowIfCancellationRequested();
+                bool down = i == edge.Count || (j < edge.Count &&
+                    (rows[i] > (long)rows[j] + 1 || (rows[i] == (long)rows[j] + 1 && starts[i] > starts[j])));
+                int k = down ? j++ : i++;
+                if (down && rows[k] == int.MaxValue) continue;
+                int y = rows[k] + (down ? 1 : 0);
+                int end = ends[k] + (!down && ends[k] < int.MaxValue ? 1 : 0);
+                if (pending && (row != y || starts[k] > (long)right + 1))
+                {
+                    result.Add(row, left, right);
+                    pending = false;
+                }
+                if (!pending) (row, left, right) = (y, starts[k], end);
+                else right = Math.Max(right, end);
+                pending = true;
+            }
+            if (pending) result.Add(row, left, right);
+            return result.ToImageRuns();
+        }
+        finally { result.Dispose(); }
     }
 
     /// <summary>
@@ -166,7 +204,7 @@ public static class RegionOutline
     /// 边界 = 区域 \ 内部。与 HALCON <c>boundary("inner")</c> 逐像素一致。
     /// 时间复杂度 O(N)，行切片与输出缓冲均池化租借（零 LOH 临时分配）。
     /// </summary>
-    internal static ImageRuns ComputeInnerBoundary(ImageRuns canonical)
+    internal static ImageRuns ComputeInnerBoundary(ImageRuns canonical, CancellationToken token = default, int inset = 1)
     {
         var count = canonical.Count;
         if (count == 0)
@@ -189,6 +227,7 @@ public static class RegionOutline
 
             for (var i = 0; i < sliceCount; i++)
             {
+                token.ThrowIfCancellationRequested();
                 var slice = rowSlices[i];
                 var hasAbove = i > 0 && rowSlices[i - 1].Row == slice.Row - 1;
                 var hasBelow = i + 1 < sliceCount && rowSlices[i + 1].Row == slice.Row + 1;
@@ -229,7 +268,7 @@ public static class RegionOutline
 
                 // 2. 与上一行的 Shrink1 求交（同时检验 (r-1, c-1)、(r-1, c)、(r-1, c+1)）
                 var above = rowSlices[i - 1];
-                IntersectWithShrunk(shrunk, starts.Slice(above.StartIndex, above.Count), ends.Slice(above.StartIndex, above.Count), interAbove);
+                IntersectWithShrunk(shrunk, starts.Slice(above.StartIndex, above.Count), ends.Slice(above.StartIndex, above.Count), interAbove, inset);
                 if (interAbove.Count == 0)
                 {
                     for (var k = slice.StartIndex; k < curEnd; k++)
@@ -242,7 +281,7 @@ public static class RegionOutline
 
                 // 3. 再与下一行的 Shrink1 求交（同时检验 (r+1, c-1)、(r+1, c)、(r+1, c+1)），得到本行 8-邻域内部像素
                 var below = rowSlices[i + 1];
-                IntersectWithShrunk(interAbove, starts.Slice(below.StartIndex, below.Count), ends.Slice(below.StartIndex, below.Count), interior);
+                IntersectWithShrunk(interAbove, starts.Slice(below.StartIndex, below.Count), ends.Slice(below.StartIndex, below.Count), interior, inset);
 
                 // 4. 本行行程减去内部像素区间 = 本行内边界
                 SubtractIntervals(
@@ -266,7 +305,7 @@ public static class RegionOutline
     /// 使用圆形结构元对规范化行程做膨胀（与 HALCON <c>dilation_circle(lineWidth / 2.0)</c> 逐像素一致）。
     /// 采用按输出行滑动窗口扫描，行切片与输出缓冲均池化租借，峰值辅助内存仅为单行区间缓冲，无需整图掩膜。
     /// </summary>
-    internal static ImageRuns DilateCircle(ImageRuns canonical, double radius)
+    internal static ImageRuns DilateCircle(ImageRuns canonical, double radius, CancellationToken token = default)
     {
         if (canonical.Count == 0)
         {
@@ -300,6 +339,7 @@ public static class RegionOutline
             var y = rowSlices[0].Row + minDr;
             while (winStart < sliceCount)
             {
+                token.ThrowIfCancellationRequested();
                 while (winEnd < sliceCount && rowSlices[winEnd].Row <= y - minDr)
                 {
                     winEnd++;
@@ -339,7 +379,7 @@ public static class RegionOutline
                 if (scratch.Count > 0)
                 {
                     var span = CollectionsMarshal.AsSpan(scratch);
-                    span.Sort(default(IntervalComparer));
+                    if (span.Length > 1) span.Sort(CompareIntervals);
 
                     var curStart = span[0].Start;
                     var curEnd = span[0].End;
@@ -468,7 +508,7 @@ public static class RegionOutline
         List<Interval> a,
         ReadOnlySpan<int> bStarts,
         ReadOnlySpan<int> bEnds,
-        List<Interval> output)
+        List<Interval> output, int inset)
     {
         output.Clear();
         var i = 0;
@@ -478,8 +518,8 @@ public static class RegionOutline
 
         while (i < aCount && j < bCount)
         {
-            var bStart = bStarts[j] + 1;
-            var bEnd = bEnds[j] - 1;
+            var bStart = bStarts[j] + inset;
+            var bEnd = bEnds[j] - inset;
             if (bStart > bEnd)
             {
                 j++;

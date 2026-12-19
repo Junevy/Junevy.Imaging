@@ -1,3 +1,4 @@
+using PolygonGeometry = Junevy.Imaging.ROI.PolygonGeometry;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -123,7 +124,7 @@ public sealed class ImageSceneView : Grid, IDisposable
     private readonly Canvas editCanvas;
     private readonly MatrixTransform editTransform = new();
     private readonly EditorCanvasPresenter editPresenter;
-    private readonly GeometryToolRegistry toolRegistry = new();
+    public GeometryToolRegistry GeometryTools { get; } = new();
     private readonly AnnotationTextLayer textLayer;
     private PixelProbeLayer? pixelProbe;
     public static readonly DependencyProperty ShowPixelProbeProperty = DependencyProperty.Register(
@@ -209,7 +210,7 @@ public sealed class ImageSceneView : Grid, IDisposable
             VerticalAlignment = VerticalAlignment.Top,
             RenderTransform = editTransform,
         };
-        editPresenter = new EditorCanvasPresenter(editCanvas, toolRegistry, OnEditObjectPressed);
+        editPresenter = new EditorCanvasPresenter(editCanvas, GeometryTools, OnEditObjectPressed);
 
         textLayer = new AnnotationTextLayer();
 
@@ -433,7 +434,7 @@ public sealed class ImageSceneView : Grid, IDisposable
         => SceneViewMapping.TryCreate(ImagePart, ActualWidth, ActualHeight, out mapping);
 
     // 交互编辑的几何是像素中心坐标（与 ROI、测量形状的存储约定一致）。
-    private bool TryWindowToPixelCenter(Point controlPoint, out ImagePoint point)
+    internal bool TryWindowToPixelCenter(Point controlPoint, out ImagePoint point)
     {
         if (!TryGetMapping(out var mapping))
         {
@@ -452,8 +453,9 @@ public sealed class ImageSceneView : Grid, IDisposable
         ArgumentNullException.ThrowIfNull(item);
         Dispatcher.VerifyAccess();
         FinishInteraction();
-        activeEditObject = item;
-        RefreshEditLayer();
+        // 在进入编辑状态前验证注册，避免未注册的扩展图形使视图残留无效草稿。
+        _ = GeometryTools.Get(item.Geometry);
+        PresentDraft(item);
     }
 
     /// <summary>从外部表单同步更新当前活动草稿的几何（不触发 <see cref="DraftChanged"/>）。</summary>
@@ -462,8 +464,7 @@ public sealed class ImageSceneView : Grid, IDisposable
         ArgumentNullException.ThrowIfNull(geometry);
         Dispatcher.VerifyAccess();
         if (activeEditObject is null) return;
-        activeEditObject = activeEditObject with { Geometry = geometry };
-        RefreshEditLayer();
+        PresentDraft(activeEditObject with { Geometry = geometry });
     }
 
     /// <summary>读取当前活动编辑对象的几何。</summary>
@@ -760,7 +761,7 @@ public sealed class ImageSceneView : Grid, IDisposable
         if (clipped.IsEmpty || clipped.Width <= 0 || clipped.Height <= 0)
             return visible;
 
-        var hasOutline = overlays.Domain.Count > 0 || (!fillRegions && overlays.Regions.Count > 0);
+        var hasOutline = overlays.NeedsScreenOutline(fillRegions);
         var maxScale = hasOutline ? double.PositiveInfinity : 1.0;
         var effectiveScale = Math.Clamp(screenScale, 0.001, Math.Max(0.001, maxScale));
 
@@ -807,18 +808,14 @@ public sealed class ImageSceneView : Grid, IDisposable
             editPresenter.SetState(activeEditObject.Id, editable: true, Math.Max(0.01, mapping.ScaleX));
     }
 
-    private void RefreshEditLayer()
+    private void PresentDraft(EditorObject candidate)
     {
-        if (activeEditObject is null)
-        {
-            editPresenter.Clear();
-            return;
-        }
-
+        // 适配器查找、创建和首次渲染全部成功后才能替换活动草稿。
         var part = ImagePart;
         var scale = !part.IsEmpty && part.Width > 0 && ActualWidth > 0 ? ActualWidth / part.Width : 1.0;
         // 单对象原地更新，复用保留式图元与手柄，避免拖动期间逐帧清空重建视觉树。
-        editPresenter.UpdateSingle(activeEditObject, canEdit: true, Math.Max(0.01, scale));
+        editPresenter.UpdateSingle(candidate, canEdit: true, Math.Max(0.01, scale));
+        activeEditObject = candidate;
     }
 
     private void OnViewSizeChanged(object sender, SizeChangedEventArgs e)
@@ -903,12 +900,11 @@ public sealed class ImageSceneView : Grid, IDisposable
         if (isDraggingEdit && e.LeftButton == MouseButtonState.Pressed && activeEditObject is not null && dragOriginalGeometry is not null)
         {
             if (!TryWindowToPixelCenter(e.GetPosition(this), out var current)) return;
-            var adapter = toolRegistry.Get(dragOriginalGeometry);
+            var adapter = GeometryTools.Get(dragOriginalGeometry);
             var updated = adapter.Drag(dragOriginalGeometry, dragHandle, dragStartImage, current);
             if (!Equals(updated, activeEditObject.Geometry))
             {
-                activeEditObject = activeEditObject with { Geometry = updated };
-                RefreshEditLayer();
+                PresentDraft(activeEditObject with { Geometry = updated });
                 DraftChanged?.Invoke(updated);
             }
             return;
@@ -967,6 +963,8 @@ public sealed class ImageSceneView : Grid, IDisposable
         isPanning = false;
         isDraggingEdit = false;
         dragOriginalGeometry = null;
+        if (activeEditObject?.Geometry is PolygonGeometry { Vertices: PolygonGeometry.VertexOffset } polygon)
+            PresentDraft(activeEditObject with { Geometry = polygon.Materialize() });
         if (IsMouseCaptured) ReleaseMouseCapture();
     }
 

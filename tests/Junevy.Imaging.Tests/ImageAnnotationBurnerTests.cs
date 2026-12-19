@@ -8,6 +8,121 @@ namespace Junevy.Imaging.Tests;
 /// <summary>图形叠加烧入像素：保存图片的效果图与结果显示节点的效果图共用这一份实现。</summary>
 public sealed class ImageAnnotationBurnerTests
 {
+    [Fact]
+    public async Task Polygon_CornerBlendsOnlyOnceAndInteriorHasSeparateColor()
+    {
+        using var frame = Frame(ImagePixelFormat.Mono8, 12, 12, 0);
+        var shape = new Junevy.Imaging.ROI.PolygonGeometry([(1,1),(10,1),(1,10)]);
+        var styles = new OverlayStyles { Roi = new(new(255,0,0), new(0,0,255), 128, 64) };
+        var annotations = await styles.BuildAnnotationsAsync(12, 12,
+            new Junevy.Imaging.ROI.RoiSet([new(Guid.NewGuid(), "三角", shape)]), []);
+        using var output = ImageAnnotationBurner.Burn(frame, annotations);
+        var bytes = Read(output);
+        Assert.Equal(128, bytes[(12 + 1) * 3 + 2]);
+        Assert.Equal(64, bytes[(12 * 3 + 3) * 3]);
+        Assert.Equal(0, bytes[(12 * 9 + 9) * 3]);
+    }
+
+    [Fact]
+    public void ZeroOpacity_DoesNotPromoteGrayFrame()
+    {
+        using var frame = Frame(ImagePixelFormat.Mono8, 12, 12, 10);
+        var contours = new ImageContourSet([new ImageContour([(1,1),(10,10)])], [0,1]);
+        using var output = ImageAnnotationBurner.Burn(frame,
+            new ImageAnnotationSet([new ContourAnnotation(contours, Red, 1, 0)]));
+        Assert.Equal(ImagePixelFormat.Mono8, output.PixelFormat);
+        Assert.All(Read(output), pixel => Assert.Equal(10, pixel));
+    }
+
+    [Fact]
+    public void TransparentCoverage_MatchesOpaqueAcrossClippingAndIntersections()
+    {
+        using var frame = Frame(ImagePixelFormat.Mono8, 100, 80, 0);
+        var lines = Enumerable.Range(0, 64).Select(i => new ImageContour(
+            [(i, -4), (i, 90), (i + 1, 90), (i + 1, -4), (140, 32), (-10, 32)])).ToArray();
+        var contours = new ImageContourSet(lines, [0, lines.Length]);
+        foreach (int width in new[] { 1, 2, 5 })
+        {
+            using var opaque = ImageAnnotationBurner.Burn(frame,
+                new ImageAnnotationSet([new ContourAnnotation(contours, Gray200, width)]));
+            using var alpha = ImageAnnotationBurner.Burn(frame,
+                new ImageAnnotationSet([new ContourAnnotation(contours, Gray200, width, 128)]));
+            Assert.Equal(Read(opaque).Select(x => (byte)(x / 2)), Read(alpha));
+        }
+    }
+
+    [Fact]
+    public void ThickVerticalAndDiagonalLines_MatchNaiveDiskStamping()
+    {
+        const int w = 96, h = 96;
+        using var frame = Frame(ImagePixelFormat.Mono8, w, h, 20);
+        // 所有端点均在图内，避免 ClipSegment 重采样差异，直接与朴素逐点盖圆盘逐像素比对。
+        var contours = new ImageContour[]
+        {
+            new([(10, 6), (10, 88)]),   // 垂直向下
+            new([(25, 86), (25, 10)]),  // 垂直向上
+            new([(35, 10), (88, 74)]),  // 右下斜线
+            new([(85, 12), (32, 82)]),  // 左下斜线
+            new([(12, 45), (86, 45)]),  // 水平线
+            new([(48, 48), (48, 48)]),  // 退化单点
+        };
+        var set = new ImageContourSet(contours, [0, contours.Length]);
+        foreach (int width in new[] { 1, 2, 3, 4, 5, 11, 20 })
+        {
+            using var opaque = ImageAnnotationBurner.Burn(frame,
+                new ImageAnnotationSet([new ContourAnnotation(set, Gray200, width)]));
+            using var translucent = ImageAnnotationBurner.Burn(frame,
+                new ImageAnnotationSet([new ContourAnnotation(set, Gray200, width, 128)]));
+
+            // 朴素逐点盖圆盘参考实现
+            var expected = new bool[w * h];
+            int low = -(width - 1) / 2;
+            int high = low + width - 1;
+            double center = (low + high) / 2.0;
+            double radius = width / 2.0;
+            var starts = new int[width];
+            var ends = new int[width];
+            for (int r = 0; r < width; r++)
+            {
+                double off = low + r - center;
+                double half = Math.Sqrt(Math.Max(0, radius * radius - off * off));
+                starts[r] = Math.Max(low, (int)Math.Ceiling(center - half - 1e-9));
+                ends[r] = Math.Min(high, (int)Math.Floor(center + half + 1e-9));
+            }
+            foreach (var contour in contours)
+            {
+                for (int p = 1; p < contour.Points.Count; p++)
+                {
+                    var (x0, y0) = contour.Points[p - 1];
+                    var (x1, y1) = contour.Points[p];
+                    double dx = x1 - x0, dy = y1 - y0;
+                    int steps = Math.Max(1, (int)Math.Ceiling(Math.Max(Math.Abs(dx), Math.Abs(dy))));
+                    for (int s = 0; s <= steps; s++)
+                    {
+                        int x = (int)Math.Floor(x0 + dx * s / steps + 0.5);
+                        int y = (int)Math.Floor(y0 + dy * s / steps + 0.5);
+                        for (int b = 0; b < width; b++)
+                        {
+                            int row = y + low + b;
+                            if ((uint)row >= (uint)h) continue;
+                            for (int col = Math.Max(0, x + starts[b]); col <= Math.Min(w - 1, x + ends[b]); col++)
+                                expected[row * w + col] = true;
+                        }
+                    }
+                }
+            }
+
+            var opaqueBytes = Read(opaque);
+            var alphaBytes = Read(translucent);
+            byte blended = (byte)((20 * (255 - 128) + 200 * 128 + 127) / 255);
+            for (int i = 0; i < w * h; i++)
+            {
+                Assert.Equal(expected[i] ? (byte)200 : (byte)20, opaqueBytes[i]);
+                Assert.Equal(expected[i] ? blended : (byte)20, alphaBytes[i]);
+            }
+        }
+    }
+
     private static readonly AnnotationColor Gray200 = new(200, 200, 200);
     private static readonly AnnotationColor Red = new(255, 0, 0);
     private static readonly AnnotationColor Green = new(0, 255, 0);

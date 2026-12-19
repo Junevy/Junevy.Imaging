@@ -52,7 +52,7 @@ using Junevy.Imaging.Wpf.Tools;
 
 var draft = new SceneRoiDraftController();
 draft.Attach(SceneView);
-draft.DraftCommitted += (_, roi) => { /* 提交新 ROI */ };
+draft.DraftCommitted += roi => { /* 提交新 ROI */ };
 
 // 任意自定义按钮可直接绑定：
 // draft.BeginRectangleCommand / BeginRotatedRectangleCommand / BeginCircleCommand / ConfirmCommand / CancelCommand
@@ -63,10 +63,16 @@ draft.DraftCommitted += (_, roi) => { /* 提交新 ROI */ };
 ```xml
 <views:ImageRegionEditor Session="{Binding EditorSession}" ShowPixelProbe="True">
     <views:ImageRegionEditor.OverlayContent>
-        <!-- 放入任意自定义工具栏，绑定 Session 的 AddRectangleCommand / UsePaintCommand / UndoCommand 等 -->
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom"
+                    DataContext="{Binding EditorSession}">
+            <Button Content="+旋转矩形" Command="{Binding AddRotatedRectangleCommand}" />
+            <Button Content="复位" Command="{Binding ResetViewCommand}" />
+        </StackPanel>
     </views:ImageRegionEditor.OverlayContent>
 </views:ImageRegionEditor>
 ```
+
+槽位中的 UI 元素默认继承宿主的 `DataContext`。上例通过 `EditorSession` 绑定会话命令。只读时画布禁用，工具栏按钮由各自的 `CanExecute` 控制，复位仍可用。需要随编辑状态禁用的滑块等控件可单独绑定 `IsEnabled="{Binding CanEdit}"`。
 
 ```csharp
 using Junevy.Imaging.Editing;
@@ -88,6 +94,29 @@ using Junevy.Imaging.Text.Gdi;
 
 using var burned = ImageAnnotationBurner.Burn(frame, annotations, new TextRasterizer());
 ```
+
+### 5. 自定义形状、相邻分色与烧入
+
+```csharp
+var style = new OverlayStyle(Stroke: new(255, 180, 20), Fill: new(0, 160, 255),
+    FillOpacity: 96, LineWidth: 2);
+var star = PolygonGeometry.Regular(180, 160, 100, 5, innerRadius: 42);
+session.AddObject(new EditorObject(Guid.NewGuid(), "五角星", star, style));
+var scene = new ImageScene
+{
+    Image = frame,
+    Rois = EditorRegionEvaluator.BuildRoiSet(session.Objects),
+    Styles = OverlayStyles.FromEditorObjects(session.Objects)
+};
+SceneView.Scene = scene;
+using var result = ImageAnnotationBurner.Burn(frame, await scene.BuildOverlayAnnotationsAsync());
+```
+
+若显示区域，使用 `Regions = [region]` 并设置 `Styles = new OverlayStyles { Region = new OverlayStyle(FillOpacity: 90) }`。边框与填充颜色留空即沿用相邻分色。最多 256 个对象时，自动色尽量避开邻居可见的指定色，两个显式同色的对象仍按用户选择绘制。超过 256 个对象按序轮换，单个输入超过 2048 个对象先取并集。可按 ROI 的 ID（`RoiObjects`）或场景内非空区域对象的零基顺序（`RegionObjects`）替换整套样式。透明度 0 关闭该通道，255 完全不透明。未设样式的对象沿用 `FillRois` 和 `FillRegions`。
+
+默认区域烧入按原图 1:1 复现两像素屏幕轮廓。显式区域线宽以原图像素计。场景复制区域列表，区域资源仍由调用方保活。后台导出时应向标注构建和烧入传入同一个取消令牌，示例使用共享帧和共享区域保护作业寿命。
+
+迁移时将 `EditorObject.ColorArgb/FillArgb` 改为 `Style`，将草稿的两项 ARGB 配置改为 `DraftStyle`。宿主可派生 `CustomRoiGeometry`，实现闭合轮廓与光栅化，在 `view.GeometryTools`、`session.GeometryTools` 分别注册同一类型的交互适配器。[示例代码](samples/Junevy.Imaging.Showcase/MainWindow.Overlays.cs) 演示了约束星角旋转缩放、保留相邻分色及切换烧入预览。
 
 完整纯原生 WPF 演示见 [`samples/Junevy.Imaging.Showcase`](samples/Junevy.Imaging.Showcase/)。
 

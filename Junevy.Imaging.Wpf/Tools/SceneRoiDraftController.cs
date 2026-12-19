@@ -1,3 +1,4 @@
+using Junevy.Imaging.Annotation;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Threading;
@@ -18,12 +19,6 @@ public sealed class SceneRoiDraftController : EditorBinding, IDisposable
 {
     private static readonly Guid DefaultDraftId = Guid.Parse("A1000000-0000-0000-0000-000000000001");
 
-    /// <summary>默认草稿边框色（青色 ARGB）。</summary>
-    public const uint DefaultDraftColorArgb = 0xFF00FFFF;
-
-    /// <summary>默认区域绘制半透明填充色（半透明青色 ARGB），用于区分仅边框的普通 ROI 与区域绘制。</summary>
-    public const uint DefaultDraftFillColorArgb = 0x4800FFFF;
-
     private readonly EditorCommand beginRectangleCommand;
     private readonly EditorCommand beginRotatedRectangleCommand;
     private readonly EditorCommand beginCircleCommand;
@@ -36,8 +31,7 @@ public sealed class SceneRoiDraftController : EditorBinding, IDisposable
     private bool isEditing;
     private bool hasImage = true;
     private bool fillDraft;
-    private uint draftColorArgb = DefaultDraftColorArgb;
-    private uint draftFillColorArgb = DefaultDraftFillColorArgb;
+    private OverlayStyle draftStyle = new(new(0,255,255), new(0,255,255), FillOpacity: 0x48);
 
     public SceneRoiDraftController()
     {
@@ -61,16 +55,10 @@ public sealed class SceneRoiDraftController : EditorBinding, IDisposable
         set => SetProperty(ref fillDraft, value);
     }
 
-    public uint DraftColorArgb
+    public OverlayStyle DraftStyle
     {
-        get => draftColorArgb;
-        set => SetProperty(ref draftColorArgb, value);
-    }
-
-    public uint DraftFillColorArgb
-    {
-        get => draftFillColorArgb;
-        set => SetProperty(ref draftFillColorArgb, value);
+        get => draftStyle;
+        set => SetProperty(ref draftStyle, value ?? throw new ArgumentNullException(nameof(value)));
     }
 
     public ICommand BeginRectangleCommand => beginRectangleCommand;
@@ -112,13 +100,12 @@ public sealed class SceneRoiDraftController : EditorBinding, IDisposable
         if (view is null || !hasImage)
             throw new InvalidOperationException("当前画布未就绪或没有有效图像，不能开始绘制 ROI。");
 
-        Cancel();
         var geometry = initial ?? CreateDefaultGeometry(requestedShape);
         if (geometry.Shape != requestedShape)
             throw new ArgumentException("ROI 形状与请求不匹配。", nameof(initial));
 
-        var fillArgb = filled ? draftFillColorArgb : 0u;
-        view.BeginEdit(new EditorObject(DefaultDraftId, "ROI", geometry, draftColorArgb, Enabled: true, FillArgb: fillArgb));
+        var style = filled ? draftStyle : draftStyle with { FillOpacity = 0 };
+        view.BeginEdit(new EditorObject(DefaultDraftId, "ROI", geometry, style));
         activeShape = requestedShape;
         isEditing = true;
         RaiseStateChanged();
@@ -139,6 +126,7 @@ public sealed class SceneRoiDraftController : EditorBinding, IDisposable
     public RoiGeometry Confirm()
     {
         var geometry = ReadGeometry();
+        if (geometry is PolygonGeometry polygon) geometry = polygon.Materialize();
         Cancel();
         DraftCommitted?.Invoke(geometry);
         return geometry;
@@ -194,6 +182,8 @@ public sealed class SceneRoiDraftController : EditorBinding, IDisposable
             RoiShape.Rectangle1 => new RectangleGeometry(x - width, y - height, x + width, y + height),
             RoiShape.Rectangle2 => new RotatedRectangleGeometry(x, y, 0, width, height),
             RoiShape.Circle => new CircleGeometry(x, y, Math.Min(width, height)),
+            RoiShape.Polygon => PolygonGeometry.Regular(x, y, Math.Min(width, height), 6),
+            RoiShape.Custom => throw new ArgumentException("自定义形状需要传入初始几何。", nameof(requestedShape)),
             _ => throw new ArgumentOutOfRangeException(nameof(requestedShape))
         };
     }

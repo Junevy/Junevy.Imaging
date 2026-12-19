@@ -32,5 +32,7 @@ public enum RoiShape
     Rectangle1 = 1,
     Rectangle2 = 2,
     Circle = 4,
-    All = Rectangle1 | Rectangle2 | Circle
+    Polygon = 8,
+    Custom = 16,
+    All = Rectangle1 | Rectangle2 | Circle | Polygon | Custom
 }

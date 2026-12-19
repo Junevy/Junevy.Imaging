@@ -1,3 +1,4 @@
+using Junevy.Imaging.Annotation;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Shapes;
@@ -12,8 +13,8 @@ namespace Junevy.Imaging.Wpf.Rendering;
 internal static class DefaultBrushes
 {
     public static readonly Brush Contour = Freeze(Color.FromRgb(0x25, 0x89, 0xFF));
-    public static readonly Brush RoiKeep = Freeze(Color.FromRgb(0x22, 0xC5, 0x5E));
-    public static readonly Brush RoiReject = Freeze(Color.FromRgb(0xEF, 0x44, 0x44));
+    public static readonly Brush RoiKeep = EditorShapeStyle.Brush(OverlayPalette.RoiKeep, 255);
+    public static readonly Brush RoiReject = EditorShapeStyle.Brush(OverlayPalette.RoiReject, 255);
     public static readonly Brush MeasureShape = Freeze(Color.FromRgb(0xF5, 0x9E, 0x0B));
     public static readonly Brush Crosshair = Freeze(Color.FromRgb(0x25, 0x89, 0xFF));
     public static readonly Brush HandleFill = Freeze(Color.FromRgb(0xFF, 0xFF, 0xFF));

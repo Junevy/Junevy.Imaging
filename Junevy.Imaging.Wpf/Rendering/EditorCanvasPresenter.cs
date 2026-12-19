@@ -41,12 +41,21 @@ internal sealed class EditorCanvasPresenter(Canvas canvas, GeometryToolRegistry 
     public void UpdateSingle(EditorObject item, bool canEdit, double scale)
     {
         canvas.Dispatcher.VerifyAccess();
+        var previous = (selectedId, this.canEdit, this.scale);
         selectedId = item.Id;
         this.canEdit = canEdit;
         this.scale = Math.Max(.01, scale);
-        if (entries.Count > 1 || (entries.Count == 1 && !entries.ContainsKey(item.Id)))
-            Clear();
-        Upsert(item);
+        try
+        {
+            Upsert(item);
+            if (entries.Count > 1)
+                foreach (var id in entries.Keys.Where(id => id != item.Id).ToArray()) Remove(id);
+        }
+        catch
+        {
+            (selectedId, this.canEdit, this.scale) = previous;
+            throw;
+        }
     }
 
     /// <summary>按集合变化增量更新；Reset 退回整体重建。</summary>
@@ -109,13 +118,9 @@ internal sealed class EditorCanvasPresenter(Canvas canvas, GeometryToolRegistry 
     private void Upsert(EditorObject item, int index = -1)
     {
         var adapter = registry.Get(item.Geometry);
-        // 几何类型换了适配器：旧图元不能复用。
-        if (entries.TryGetValue(item.Id, out var entry) && !ReferenceEquals(adapter, entry.Adapter))
-        {
-            Remove(item.Id);
-            entry = null;
-        }
-        if (entry is null)
+        // 宿主适配器可能在更新中途抛错，先在离树图元上准备，成功后再替换。
+        if (!entries.TryGetValue(item.Id, out var entry) || !ReferenceEquals(adapter, entry.Adapter)
+            || entry.Item.Geometry.GetType() != item.Geometry.GetType())
         {
             FrameworkElement? visual = null;
             visual = adapter.CreateVisual((handle, args) =>
@@ -124,13 +129,29 @@ internal sealed class EditorCanvasPresenter(Canvas canvas, GeometryToolRegistry 
                 if (visual!.Tag is EditorObject value) selected(value, handle, args);
             });
             entry = new(adapter, visual, item);
-            entries.Add(item.Id, entry);
+            visual.Tag = item;
+            Render(entry);
+            if (index < 0 && entries.TryGetValue(item.Id, out var old))
+                index = canvas.Children.IndexOf(old.Visual);
+
             if (index >= 0 && index <= canvas.Children.Count) canvas.Children.Insert(index, visual);
             else canvas.Children.Add(visual);
+            Remove(item.Id);
+            entries.Add(item.Id, entry);
+            return;
         }
+        var previous = entry.Item;
         entry.Item = item;
         entry.Visual.Tag = item;
-        Render(entry);
+        try { Render(entry); }
+        catch
+        {
+            // 同类型复用时，撤销适配器在抛错前对图元的局部修改。
+            entry.Item = previous;
+            entry.Visual.Tag = previous;
+            Render(entry);
+            throw;
+        }
     }
 
     private void Render(Entry entry)

@@ -57,6 +57,21 @@ public static class EditorRegionEvaluator
         ImageRuns brushRuns = binaryBrushPixels.IsEmpty
             ? ImageRuns.Empty
             : ExtractBinaryRuns(binaryBrushPixels, width, height, cancellationToken);
+        return Combine(width, height, rois, brushRuns, brushMode, domain, emptyRoiMeansFullImage, cancellationToken);
+    }
+
+    /// <summary>使用笔刷缓存游程求值，不读取未发生变化的掩膜像素。</summary>
+    public static ImageRuns EvaluateBrush(MaskBrushEditor brush, RoiSet? rois, BrushCombineMode brushMode,
+        ImageRuns? domain, bool emptyRoiMeansFullImage, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(brush);
+        return Combine(brush.Width, brush.Height, rois, brush.GetRuns(cancellationToken), brushMode, domain,
+            emptyRoiMeansFullImage, cancellationToken);
+    }
+
+    private static ImageRuns Combine(int width, int height, RoiSet? rois, ImageRuns brushRuns,
+        BrushCombineMode brushMode, ImageRuns? domain, bool emptyRoiMeansFullImage, CancellationToken cancellationToken)
+    {
         if (domain is not null && brushRuns.Count > 0)
             brushRuns = RegionRunsAlgebra.Intersect(brushRuns, domain);
 

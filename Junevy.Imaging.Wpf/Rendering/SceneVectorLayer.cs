@@ -49,7 +49,7 @@ internal sealed class SceneVectorLayer : FrameworkElement
     private const byte RoiFillAlpha = 0x48;
 
     // 按 (AnnotationColor, lineWidth) 缓存冻结 Pen；主题 Pen 与半透明填充画刷按引用缓存，画刷换了键就换了。
-    private readonly Dictionary<(AnnotationColor Color, int Width), Pen> dataPens = [];
+    private readonly Dictionary<(AnnotationColor Color, int Width, byte Opacity), Pen> dataPens = [];
     private readonly Dictionary<(Brush Brush, double Width), Pen> themePens = [];
     private readonly Dictionary<Brush, Brush> themeFillBrushes = [];
 
@@ -128,8 +128,8 @@ internal sealed class SceneVectorLayer : FrameworkElement
             var items = scene.Annotations[i].Items;
             for (var j = 0; j < items.Count; j++)
             {
-                if (items[j] is ContourAnnotation contour)
-                    DrawContours(dc, contour.Contours.Contours, GetDataPen(contour.Color, contour.LineWidth));
+                if (items[j] is ContourAnnotation { Opacity: > 0 } contour)
+                    DrawContours(dc, contour.Contours.Contours, GetDataPen(contour.Color, contour.LineWidth, contour.Opacity));
             }
         }
 
@@ -146,7 +146,12 @@ internal sealed class SceneVectorLayer : FrameworkElement
                 var isReject = roi.Purpose == RoiPurpose.Reject;
                 var pen = isReject ? rejectPen : keepPen;
                 var fill = isReject ? rejectFill : keepFill;
-                if (pen is not null && CreateRoiGeometry(roi.Geometry) is { } geometry)
+                if (scene.Styles?.ForRoi(roi) is { } style)
+                {
+                    pen = style.StrokeOpacity == 0 ? null : GetDataPen(style.Stroke!.Value, style.LineWidth, style.StrokeOpacity);
+                    fill = style.FillOpacity == 0 ? null : GetDataPen(style.Fill!.Value, 1, style.FillOpacity).Brush;
+                }
+                if ((pen is not null || fill is not null) && CreateRoiGeometry(roi.Geometry) is { } geometry)
                     Draw(dc, geometry, pen, fill);
             }
         }
@@ -183,12 +188,12 @@ internal sealed class SceneVectorLayer : FrameworkElement
         return pen;
     }
 
-    private Pen GetDataPen(AnnotationColor color, int lineWidth)
+    private Pen GetDataPen(AnnotationColor color, int lineWidth, byte opacity = 255)
     {
-        var key = (color, Math.Max(1, lineWidth));
+        var key = (color, Math.Max(1, lineWidth), opacity);
         if (dataPens.TryGetValue(key, out var pen)) return pen;
-        var brush = new SolidColorBrush(Color.FromRgb(color.Red, color.Green, color.Blue));
-        brush.Freeze();
+        if (dataPens.Count >= 256) dataPens.Clear();
+        var brush = EditorShapeStyle.Brush(color, opacity);
         pen = CreatePen(brush, key.Item2);
         dataPens[key] = pen;
         return pen;
@@ -225,7 +230,7 @@ internal sealed class SceneVectorLayer : FrameworkElement
     }
 
     /// <summary>几何按像素中心图像坐标构建，挂上共享视图变换后绘制（不冻结：变换要随视野变化）。</summary>
-    private void Draw(DrawingContext dc, MediaGeometry geometry, Pen pen, Brush? fill = null)
+    private void Draw(DrawingContext dc, MediaGeometry geometry, Pen? pen, Brush? fill = null)
     {
         geometry.Transform = viewTransform;
         dc.DrawGeometry(fill, pen, geometry);
@@ -259,6 +264,18 @@ internal sealed class SceneVectorLayer : FrameworkElement
                     new Rect(new Point(rect.Left, rect.Top), new Point(rect.Right, rect.Bottom)));
             case CircleGeometry circle:
                 return new EllipseGeometry(new Point(circle.CenterX, circle.CenterY), circle.Radius, circle.Radius);
+            case CustomRoiGeometry:
+            case PolygonGeometry:
+            {
+                var path = new StreamGeometry { FillRule = FillRule.EvenOdd };
+                using var context = path.Open();
+                var points = geometry is PolygonGeometry p ? p.Vertices : ((CustomRoiGeometry)geometry).Outline;
+                if (points.Count < 3) throw new ArgumentException("自定义轮廓至少需要三个顶点。");
+                context.BeginFigure(new Point(points[0].X, points[0].Y), isFilled: true, isClosed: true);
+                for (var i = 1; i < points.Count; i++)
+                    context.LineTo(new Point(points[i].X, points[i].Y), true, false);
+                return path;
+            }
             case RotatedRectangleGeometry rotated:
             {
                 var cos = Math.Cos(rotated.AngleRadians);
@@ -269,7 +286,8 @@ internal sealed class SceneVectorLayer : FrameworkElement
                 var sg = new StreamGeometry();
                 using (var ctx = sg.Open())
                 {
-                    ctx.BeginFigure(Corner(-rotated.HalfWidth, -rotated.HalfHeight), isFilled: false, isClosed: true);
+                    // 闭合轮廓允许填充，实际是否填充由 FillRois 对应的画刷决定。
+                    ctx.BeginFigure(Corner(-rotated.HalfWidth, -rotated.HalfHeight), isFilled: true, isClosed: true);
                     ctx.LineTo(Corner(rotated.HalfWidth, -rotated.HalfHeight), true, false);
                     ctx.LineTo(Corner(rotated.HalfWidth, rotated.HalfHeight), true, false);
                     ctx.LineTo(Corner(-rotated.HalfWidth, rotated.HalfHeight), true, false);

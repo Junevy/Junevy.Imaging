@@ -56,7 +56,7 @@ graph TB
 2. **矢量叠加层（`SceneVectorLayer`）**，平移缩放仅更新共享 `MatrixTransform`、不重建几何，按顺序绘制：
    - **节点轮廓**（`ImageScene.Contours`）
    - **轮廓类图形叠加**（`ImageScene.Annotations` 中的 `ContourAnnotation`）
-   - **ROI**（`ImageScene.Rois` 中已启用的项；`FillRois == false` 仅描边，`FillRois == true` 叠加半透明内部填充）
+   - **ROI**（`ImageScene.Rois` 中未指定样式的已启用 ROI 统一受 `FillRois` 控制。关闭时仅描边，开启时内部填充透明度通道为 `0x48`。旋转矩形的闭合路径须保留 `isFilled: true`，由画刷决定是否填充。）
    - **额外矢量轮廓覆盖**（`ImageScene.OverlayContours`，以 `SceneContourOverlay` 承载测量形状、卡尺与方向箭头）
 3. **单对象草稿编辑层（`editCanvas` + `EditorCanvasPresenter`）**：承载 `SceneRoiDraftController` 激活时的交互草稿与手柄；拖拽与外部更新通过 `EditorCanvasPresenter.UpdateSingle` 原地复用保留式图元，仅刷新坐标与变换，避免逐帧重建视觉树。
 4. **中心十字准心层（`CenterCrosshairLayer`）**：`ShowCenterCrosshair == true` 时在控件中心固定绘制。
@@ -84,6 +84,10 @@ graph TB
 - **后台装载与同步缓存快路径**：`SceneOverlayLoader` 在后台异步读取 `IRegion` 行程并按区域实例引用缓存 `IndexedImageRuns`；场景替换时立即取消未完成的后台读取；若新场景不含 `FilledAnnotation` 且所有处理域与区域均已命中上一场景缓存，直接在 UI 线程走同步快路径回填，不经过线程池调度。
 - **离屏自动释放**：控件触发 `Unloaded` 时立即释放 `WriteableBitmap` 与全部行程索引，仅保留 `Scene` 引用；重新 `Loaded` 时按当前 `Scene` 重新装载。
 
+### 显式样式与默认绘制
+
+`ImageScene.Styles` 中按 ID 的 `RoiObjects` 和按全场景非空对象顺序的 `RegionObjects` 优先于 `Roi`、`Region` 默认样式。命中样式时以两个不透明度为准；`SceneVectorLayer` 对 `Opacity == 0` 的 `ContourAnnotation` 直接短路跳过。未命中时保留原填充开关、主题 ROI 画刷和区域 2 屏幕像素轮廓。`ImageScene.Regions` 在赋值时快照列表，区域本身仍由宿主保活。`OverlayStyles.AssignRegionColors` 与 `ResolveRegion` 同时服务于显示和导出，场景级 `Region` 与逐对象 `RegionObjects` 的固定色均参与邻居避让，全固定色时 `O(N)` 早退跳过邻接图。`SceneOverlayLoader` 在源索引序列完全一致且同为无约束样式（含 `Styles == null`）或同一不可变样式实例时直接复用自动分色。显式区域轮廓按原图像素生成，在初次装载或线宽变化时后台计算，单独改色时复用索引。独立区域以直通 Alpha 合成，带底图时按通道混合；实心覆盖与半透明混色在行带入口分派，支持 `Vector256` 的设备按 32 字节掩码跳过全空块，不透明满块直接批量填充，有底图的半透明满块以 AVX2 16 位精确移位恒等式一次混合 8 像素（与 `BlendOverOpaque` 逐字节一致），混合块仅写覆盖位。
+
 ## 3. 交互绘制与编辑组件
 
 ### 3.1 `SceneRoiDraftController`（主画面草稿 ROI 绘制）
@@ -91,7 +95,7 @@ graph TB
 [SceneRoiDraftController.cs](file://Junevy.Imaging.Wpf/Tools/SceneRoiDraftController.cs) 附加到 `ImageSceneView` 上，提供独立于任何业务框架的草稿 ROI 交互闭环：
 
 - 命令：`BeginRectangleCommand`、`BeginRotatedRectangleCommand`、`BeginCircleCommand`、`ConfirmCommand`、`CancelCommand`。
-- 属性、方法与事件：`IsReady`、`IsEditing`、`ActiveShape`、`FillDraft`、`DraftColorArgb`、`DraftFillColorArgb`、`ReadGeometry()`、`DraftChanged`（`Action<RoiGeometry>`）、`DraftCommitted`（`Action<RoiGeometry>`）。
+- 属性、方法与事件：`IsReady`、`IsEditing`、`ActiveShape`、`FillDraft`、`DraftStyle`、`ReadGeometry()`、`DraftChanged`（`Action<RoiGeometry>`）、`DraftCommitted`（`Action<RoiGeometry>`）。
 - 绘制期间通过轻量重绘叠加草稿手柄与轮廓（支持边框或半透明填充），确认后通过 `DraftCommitted` 发出不可变 `RoiGeometry`。
 
 > 交互编辑架构（分块笔刷、预算历史、几何适配器、测量形状手柄、`EditorOperationRunner` 与手势规则）详见 [[图像处理基础设施/交互编辑与区域求值]]；软资源键清单与宿主接入详见 [[图像处理基础设施/视觉后端扩展与宿主接入指南]]。
@@ -101,6 +105,7 @@ graph TB
 [ImageRegionEditor.xaml](file://Junevy.Imaging.Wpf/Views/ImageRegionEditor.xaml) 是纯画布控件，内部组合了 `ImageSceneView`、`ReadOnlyCanvas`（只读预览对象）、`RoiCanvas`（可编辑对象与缩放/旋转手柄）以及可放置自定义工具栏的 `OverlayContent` 槽位：
 
 - **`ImageEditorSession`**（[ImageEditorSession.cs](file://Junevy.Imaging.Wpf/Editing/ImageEditorSession.cs)）：管理当前图像帧（及处理域行索引）、`EditorObjectCollection`（多几何对象增删改查与选中态）、`MaskBrushEditor`（画笔/橡皮擦二值掩膜，自动按处理域裁剪）、统一 `EditHistory`（撤销/重做合并几何拖动、笔划与元数据操作）、工具切换命令（选择/画笔/橡皮擦/添加矩形/旋转矩形/圆/重置视图）及自定义 `IImageEditorTool` 扩展。
+- **宿主工具栏**：`OverlayContent` 与 `EditorRoot` 同级。槽位中的 UI 元素默认继承宿主上下文，可用 `DataContext="{Binding EditorSession}"` 切换到会话。槽位使用 `ContentControl` 将工具栏纳入逻辑树，即使编辑页初始未选中，也能在宿主稍后设置上下文时更新绑定。仅使用 `ContentPresenter` 展示 UI 元素会漏掉这种加载顺序。`CanEdit` 只控制画布，命令按钮各自遵循 `CanExecute`，只读时仍可复位。其他输入控件由宿主按需绑定 `IsEnabled`。
 - **区域求值**：调用 `session.EvaluateRegionRuns()` 或 `session.EvaluateManagedRegion()`，经 [EditorRegionEvaluator.cs](file://Junevy.Imaging/Editing/EditorRegionEvaluator.cs) 将采用/排除几何与笔刷掩膜组合求值为规范化 `ImageRuns` 或纯托管 `ManagedRegion`。
 - **互斥异步操作**：[EditorOperationRunner.cs](file://Junevy.Imaging.Wpf/Editing/EditorOperationRunner.cs) 负责在后台运行耗时算法前自动捕获 `EditorSnapshot`、锁定编辑态、支持取消并在换图时标记过期结果（`IsCurrent == false`）。
 

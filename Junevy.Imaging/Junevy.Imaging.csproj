@@ -1,19 +1,23 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <PackageId>Junevy.Imaging</PackageId>
-    <Description>Zero-dependency .NET 8 imaging foundation: leased image frames, RLE regions and set algebra, ROI models and rasterization, annotations, mask brush editing, and 2D geometry.</Description>
-    <PackageReadmeFile>README.md</PackageReadmeFile>
-  </PropertyGroup>
+	<PropertyGroup>
+		<TargetFramework>net8.0</TargetFramework>
+		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+		<IsPackable>true</IsPackable>
+		<PackageId>Junevy.Imaging</PackageId>
+		<Title>Junevy.Imaging</Title>
+		<Description>Zero-dependency .NET 8 imaging foundation: leased image frames, RLE regions and set algebra, ROI models (rectangle/rotated-rectangle/circle/polygon/custom) and rasterization, styled annotations and offscreen burning, mask brush editing, and 2D geometry/calibration.</Description>
+		<PackageTags>imaging;vision;machine-vision;rle;region;roi;annotation;bitmap;dotnet8;managed</PackageTags>
+		<PackageReadmeFile>README.md</PackageReadmeFile>
+		<Authors>Junevy</Authors>
+	</PropertyGroup>
 
-  <ItemGroup>
-    <None Include="..\README.md" Pack="true" PackagePath="\" Condition="Exists('..\README.md')" />
-  </ItemGroup>
+	<ItemGroup>
+		<None Include="..\README.md" Pack="true" PackagePath="\" Condition="Exists('..\README.md')" />
+	</ItemGroup>
 
-  <ItemGroup>
-    <!-- 仅区域算法库与自有测试可接管行程数组，外部调用方不能持有可写别名。 -->
-    <InternalsVisibleTo Include="Junevy.Imaging.RegionAlgorithms" />
-    <InternalsVisibleTo Include="Junevy.Imaging.Tests" />
-  </ItemGroup>
+	<ItemGroup>
+		<!-- 仅区域算法库与自有测试可接管行程数组，外部调用方不能持有可写别名。 -->
+		<InternalsVisibleTo Include="Junevy.Imaging.RegionAlgorithms" />
+		<InternalsVisibleTo Include="Junevy.Imaging.Tests" />
+	</ItemGroup>
 </Project>

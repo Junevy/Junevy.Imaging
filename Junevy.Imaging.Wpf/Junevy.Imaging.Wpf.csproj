@@ -1,19 +1,23 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <TargetFramework>net8.0-windows</TargetFramework>
-    <UseWPF>true</UseWPF>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <PackageId>Junevy.Imaging.Wpf</PackageId>
-    <Description>Zero-UI-dependency WPF headless image display, ROI drawing, and region/mask editing canvas controls with high-performance parallel SIMD viewport rasterization.</Description>
-    <PackageReadmeFile>README.md</PackageReadmeFile>
-  </PropertyGroup>
+	<PropertyGroup>
+		<TargetFramework>net8.0-windows</TargetFramework>
+		<UseWPF>true</UseWPF>
+		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+		<IsPackable>true</IsPackable>
+		<PackageId>Junevy.Imaging.Wpf</PackageId>
+		<Title>Junevy.Imaging.Wpf</Title>
+		<Description>Zero-UI-dependency WPF headless image display, ROI drawing, and region/mask editing canvas controls with high-performance parallel SIMD viewport rasterization.</Description>
+		<PackageTags>wpf;imaging;vision;image-viewer;roi;region-editor;mask-brush;simd;headless;dotnet8</PackageTags>
+		<PackageReadmeFile>README.md</PackageReadmeFile>
+		<Authors>Junevy</Authors>
+	</PropertyGroup>
 
-  <ItemGroup>
-    <ProjectReference Include="..\Junevy.Imaging\Junevy.Imaging.csproj" />
-    <None Include="README.md" Pack="true" PackagePath="\" Condition="Exists('README.md')" />
-  </ItemGroup>
+	<ItemGroup>
+		<ProjectReference Include="..\Junevy.Imaging\Junevy.Imaging.csproj" />
+		<None Include="README.md" Pack="true" PackagePath="\" Condition="Exists('README.md')" />
+	</ItemGroup>
 
-  <ItemGroup>
-    <InternalsVisibleTo Include="Junevy.Imaging.Wpf.Tests" />
-  </ItemGroup>
+	<ItemGroup>
+		<InternalsVisibleTo Include="Junevy.Imaging.Wpf.Tests" />
+	</ItemGroup>
 </Project>

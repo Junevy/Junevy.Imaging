@@ -1,15 +1,19 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <TargetFramework>net8.0-windows</TargetFramework>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <PackageId>Junevy.Imaging.Text.Gdi</PackageId>
-    <Description>Thread-safe GDI+ text measurement and anti-aliased RLE rasterizer for Junevy.Imaging.Annotation.ImageAnnotationBurner.</Description>
-    <PackageReadmeFile>README.md</PackageReadmeFile>
-  </PropertyGroup>
+	<PropertyGroup>
+		<TargetFramework>net8.0-windows</TargetFramework>
+		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+		<IsPackable>true</IsPackable>
+		<PackageId>Junevy.Imaging.Text.Gdi</PackageId>
+		<Title>Junevy.Imaging.Text.Gdi</Title>
+		<Description>Thread-safe GDI+ text measurement and anti-aliased RLE rasterizer for Junevy.Imaging.Annotation.ImageAnnotationBurner.</Description>
+		<PackageTags>imaging;gdi;text-rendering;rasterizer;annotation;rle;dotnet8;windows</PackageTags>
+		<PackageReadmeFile>README.md</PackageReadmeFile>
+		<Authors>Junevy</Authors>
+	</PropertyGroup>
 
-  <ItemGroup>
-    <ProjectReference Include="..\Junevy.Imaging\Junevy.Imaging.csproj" />
-    <PackageReference Include="System.Drawing.Common" />
-    <None Include="..\README.md" Pack="true" PackagePath="\" Condition="Exists('..\README.md')" />
-  </ItemGroup>
+	<ItemGroup>
+		<ProjectReference Include="..\Junevy.Imaging\Junevy.Imaging.csproj" />
+		<PackageReference Include="System.Drawing.Common" />
+		<None Include="..\README.md" Pack="true" PackagePath="\" Condition="Exists('..\README.md')" />
+	</ItemGroup>
 </Project>

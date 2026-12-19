@@ -1,14 +1,18 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <PackageId>Junevy.Imaging.RegionAlgorithms</PackageId>
-    <Description>Pure managed .NET 8 RLE region algorithms: thresholding, morphological ops, connected components, geometric transforms, region features, and shape rasterization.</Description>
-    <PackageReadmeFile>README.md</PackageReadmeFile>
-  </PropertyGroup>
+	<PropertyGroup>
+		<TargetFramework>net8.0</TargetFramework>
+		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+		<IsPackable>true</IsPackable>
+		<PackageId>Junevy.Imaging.RegionAlgorithms</PackageId>
+		<Title>Junevy.Imaging.RegionAlgorithms</Title>
+		<Description>Pure managed .NET 8 RLE region algorithms: thresholding, morphological ops, connected components, geometric transforms, region features, and shape rasterization.</Description>
+		<PackageTags>imaging;vision;region;rle;morphology;threshold;connected-components;blob;algorithms;dotnet8</PackageTags>
+		<PackageReadmeFile>README.md</PackageReadmeFile>
+		<Authors>Junevy</Authors>
+	</PropertyGroup>
 
-  <ItemGroup>
-    <ProjectReference Include="..\Junevy.Imaging\Junevy.Imaging.csproj" />
-    <None Include="..\README.md" Pack="true" PackagePath="\" Condition="Exists('..\README.md')" />
-  </ItemGroup>
+	<ItemGroup>
+		<ProjectReference Include="..\Junevy.Imaging\Junevy.Imaging.csproj" />
+		<None Include="..\README.md" Pack="true" PackagePath="\" Condition="Exists('..\README.md')" />
+	</ItemGroup>
 </Project>

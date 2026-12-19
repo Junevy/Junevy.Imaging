@@ -129,12 +129,16 @@ dotnet test Junevy.Imaging.sln -c Release -m:1
 # 运行独立光栅性能探针（Release x64）
 dotnet test tests/Junevy.Imaging.Wpf.Tests/Junevy.Imaging.Wpf.Tests.csproj -c Release --filter "Category=Perf"
 
-# 打包发布四个 NuGet 包（含 .snupkg）至本地源
-dotnet pack Junevy.Imaging/Junevy.Imaging.csproj -c Release -o "D:\Documents\Nuget\Local"
-dotnet pack Junevy.Imaging.Wpf/Junevy.Imaging.Wpf.csproj -c Release -o "D:\Documents\Nuget\Local"
-dotnet pack Junevy.Imaging.RegionAlgorithms/Junevy.Imaging.RegionAlgorithms.csproj -c Release -o "D:\Documents\Nuget\Local"
-dotnet pack Junevy.Imaging.Text.Gdi/Junevy.Imaging.Text.Gdi.csproj -c Release -o "D:\Documents\Nuget\Local"
+# 一键打包四个库项目（测试与示例项目已设为 IsPackable=false，输出至 artifacts/packages，含 .snupkg）
+dotnet pack Junevy.Imaging.sln -c Release
+
+# 或直接打包发布四个 NuGet 包（含 .snupkg）至本地源
+dotnet pack Junevy.Imaging.sln -c Release -o "D:\Documents\Nuget\Local"
 ```
+
+## 许可协议
+
+本项目采用 [MIT License](LICENSE) 开源许可，公共 NuGet 发布元数据统一配置在 [Directory.Build.props](Directory.Build.props)。
 
 ## 文档
 

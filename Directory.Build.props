@@ -1,8 +1,20 @@
 <Project>
   <PropertyGroup>
+    <!-- 公共 NuGet 发布元数据（请按需替换作者、公司、版权与仓库地址） -->
     <Version>1.0.0</Version>
     <Authors>Junevy</Authors>
     <Company>Junevy</Company>
+    <Product>Junevy.Imaging</Product>
+    <Copyright>Copyright (c) 2026 Junevy</Copyright>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageRequireLicenseAcceptance>false</PackageRequireLicenseAcceptance>
+    <PackageProjectUrl>https://github.com/Junevy/Junevy.Imaging</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/Junevy/Junevy.Imaging.git</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <PackageReleaseNotes>See repository releases for detailed changelog.</PackageReleaseNotes>
+
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>

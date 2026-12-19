@@ -1,0 +1,48 @@
+<UserControl
+    x:Class="Junevy.Imaging.Wpf.Views.ImageRegionEditor"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="clr-namespace:Junevy.Imaging.Wpf.Views">
+    <Grid x:Name="EditorRoot">
+        <Border
+            x:Name="Viewport"
+            Background="Transparent"
+            ClipToBounds="True"
+            IsEnabled="{Binding CanEdit}">
+            <Grid>
+                <Grid
+                    x:Name="CanvasHost"
+                    Background="Transparent"
+                    Focusable="True"
+                    MouseLeftButtonDown="CanvasHost_OnMouseLeftButtonDown"
+                    MouseLeftButtonUp="CanvasHost_OnMouseLeftButtonUp"
+                    MouseMove="CanvasHost_OnMouseMove"
+                    MouseRightButtonDown="CanvasHost_OnMouseRightButtonDown"
+                    MouseRightButtonUp="CanvasHost_OnMouseRightButtonUp"
+                    MouseWheel="CanvasHost_OnMouseWheel">
+                    <local:ImageSceneView
+                        x:Name="SceneView"
+                        PixelProbeFormatter="{Binding PixelProbeFormatter, RelativeSource={RelativeSource AncestorType=local:ImageRegionEditor}}"
+                        ShowCenterCrosshair="{Binding ShowCenterCrosshair, RelativeSource={RelativeSource AncestorType=local:ImageRegionEditor}}"
+                        ShowPixelProbe="{Binding ShowPixelProbe, RelativeSource={RelativeSource AncestorType=local:ImageRegionEditor}}"
+                        UseDarkCheckerboard="{Binding UseDarkCheckerboard, RelativeSource={RelativeSource AncestorType=local:ImageRegionEditor}}" />
+                    <Canvas
+                        x:Name="ReadOnlyCanvas"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Top"
+                        IsHitTestVisible="False" />
+                    <Canvas
+                        x:Name="RoiCanvas"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Top"
+                        IsHitTestVisible="True" />
+                </Grid>
+
+                <!-- 可选叠加槽位：调用方可在此自由叠加自定义工具栏或 HUD，本控件不内置任何具体 UI 皮肤。 -->
+                <ContentPresenter
+                    Panel.ZIndex="3"
+                    Content="{Binding OverlayContent, RelativeSource={RelativeSource AncestorType=local:ImageRegionEditor}}" />
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

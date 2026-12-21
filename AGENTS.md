@@ -26,8 +26,8 @@
 ## 3. 坐标系、渲染性能与烧入契约
 
 - **编辑器槽位**：`EditorRoot` 绑定会话，`Viewport` 绑定 `CanEdit`。`OverlayContent` 的 UI 元素默认继承宿主上下文，须放在两者之外，保留只读时的复位等操作。
-- **样式与分色**：编辑对象、草稿、场景及烧入使用 `OverlayStyle`。默认沿用 `FillRois` / `FillRegions` 和 2 屏幕像素区域轮廓。同屏区域通过 `OverlayStyles` 统一解析，场景级 `Region` 与逐对象 `RegionObjects` 的可见指定色均参与邻接避让，指定色冲突时保留用户选择；所有对象均已全指定色时 $O(N)$ 早退跳过邻接图，否则按外接框上边界排序做扫描线剪枝。`SceneOverlayLoader` 在源索引序列一致且同为无约束样式（含 `Styles == null`）或同一不可变样式实例时复用自动分色。默认区域烧入按 1:1 屏幕四邻域轮廓向右、向下加粗。显式区域轮廓用 `RegionOutline` 的图像像素线宽，索引按源与线宽复用。
-- **扩展形状**：多边形按像素中心奇偶规则扫描（纵跨 $\le \varepsilon$ 的近水平边按水平边保留完整横向区间），直接输出裁剪后的游程。自定义计算型 ROI 派生 `CustomRoiGeometry`，提供不可变闭合轮廓和可重入的 `IRoiRasterizer` 实现，交互适配器分别在视图和会话注册。纯显示型 `EditorGeometry` 不参与区域求值。
+- **样式与分色**：编辑对象、草稿、场景及烧入使用 `OverlayStyle`。默认沿用 `FillRois` / `FillRegions` 和 2 屏幕像素区域轮廓。同屏区域通过 `OverlayStyles` 统一解析，场景级 `Region` 与逐对象 `RegionObjects` 的可见指定色均参与邻接避让，指定色冲突时保留用户选择；所有对象均已全指定色时 $O(N)$ 早退跳过邻接图，否则按外接框上边界排序做扫描线剪枝。`SceneOverlayLoader` 在源索引序列一致且同为无约束样式（含 `Styles == null`）或同一不可变样式实例时复用自动分色。邻接窗口和距离运算采用 64 位整数，防止域外坐标溢出。默认区域烧入先按完整区域求四邻域内边界，再对画幅内的边界向右、向下加粗。显式区域轮廓用 `RegionOutline` 的图像像素线宽，索引按源与线宽复用。
+- **扩展形状**：多边形按像素中心奇偶规则扫描（纵跨 $\le \varepsilon$ 的近水平边保留完整横向区间，跨越扫描线容差界线时仍计一次交点），直接输出裁剪后的游程。自定义计算型 ROI 派生 `CustomRoiGeometry`，提供不可变闭合轮廓和可重入的 `IRoiRasterizer` 实现，交互适配器分别在视图和会话注册。纯显示型 `EditorGeometry` 不参与区域求值。
 
 - **统一坐标换算**：图像与控件坐标只经 `SceneViewMapping` 换算：视野（`ImagePart`）、光栅底图、文字与像素拾取使用**像素边缘坐标**；轮廓、ROI、测量形状与交互编辑使用**像素中心坐标**（= 边缘 − 0.5），与 `ImageAnnotationBurner` 离屏烧入一致。因矢量几何落在像素中心而光栅区域占用整数像素格 `[ceil(L), ceil(L)+1)`，同图叠加显示时矢量边与光栅边存在 `[-0.5, +0.5)` 像素固有差异——界面不应把同一几何的矢量 ROI 与光栅 `IRegion` 同时叠画在一起。
 - **光栅合成性能纪律**：
@@ -37,7 +37,7 @@
   - `ImageSceneView` 在同场景、同比例平移越界时四周各扩 25% 保护边（受 `MaxRasterSide` 反算上限约束），保护边内平移零重绘；新场景、缩放与笔刷编辑不扩画。
   - 所有光栅优化必须通过 `SceneRasterSnapshotTests`（23 组逐字节 SHA-256 快照）与 `IndexedImageRunsCoverageTests`（307 组属性测试）验证零视觉退化。
 - **矢量与离屏烧入**：轮廓、ROI、测量形状在 `SceneVectorLayer` 绘制，文字在最上层 `AnnotationTextLayer` 按屏幕分辨率清晰渲染；画进像素统一经 `ImageAnnotationBurner`（灰度配灰色保持 Mono8，否则 Bgr24；先画非文字项再画文字，含文字时必传 `IAnnotationTextRasterizer`，如 `Junevy.Imaging.Text.Gdi.TextRasterizer`）。
-- **交互编辑**：`ImageEditorSession` 持有撤销/重做历史、笔刷掩膜（`MaskBrushEditor`）、对象集合与 `EditorOperationRunner`（互斥异步作业与不可变 `EditorSnapshot`）；ROI/掩膜组合求值统一走 `EditorRegionEvaluator`；普通多边形拖动采用只读顶点投影，提交时固化，零位移不记历史。二值笔刷按脏行更新游程，回放和取消也须失效缓存。主视图草稿绘制由 `SceneRoiDraftController` 驱动。
+- **交互编辑**：`ImageEditorSession` 持有撤销/重做历史、笔刷掩膜（`MaskBrushEditor`）、对象集合与 `EditorOperationRunner`（互斥异步作业与不可变 `EditorSnapshot`）；ROI/掩膜组合求值统一走 `EditorRegionEvaluator`；普通多边形拖动采用只读顶点投影，提交时固化，零位移不记历史。二值笔刷按脏行更新游程，回放和取消也须失效缓存。`UpdateDraft` 只同步相同运行时类型的几何，切换形状走 `Begin` 或 `BeginEdit`。主视图草稿绘制由 `SceneRoiDraftController` 驱动。
 
 ## 4. 二维几何与标定契约
 

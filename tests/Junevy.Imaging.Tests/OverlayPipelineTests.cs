@@ -136,6 +136,34 @@ public class OverlayPipelineTests
         Assert.Equal(new[] { 0, 0 }, fullFixed.AssignRegionColors(objects));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ConcaveNotch_NearHorizontalEdgePreservesParity(bool reverse)
+    {
+        (double X, double Y)[] points = [(2,2), (7,2), (7,5 + 8e-10), (10,5 + 1.3e-9),
+            (10,2), (15,2), (15,9), (2,9)];
+        if (reverse) Array.Reverse(points);
+        var runs = new PolygonGeometry(points).Rasterize(20, 12);
+        var i = runs.Rows.IndexOf(5);
+        Assert.True(i >= 0);
+        Assert.Equal(2, runs.ColumnStarts[i]);
+        Assert.Equal(15, runs.ColumnEnds[i]);
+    }
+
+    [Theory]
+    [InlineData(1, int.MaxValue - 1)]
+    [InlineData(1, int.MinValue + 1)]
+    [InlineData(int.MaxValue, 1)]
+    [InlineData(int.MinValue, 1)]
+    public void ExtremeCoordinates_AutomaticColorAvoidsPinnedNeighbor(int y, int x)
+    {
+        var runs = new ImageRuns([y], [x], [x]);
+        var styles = new OverlayStyles { RegionObjects = new Dictionary<int, OverlayStyle>
+            { [0] = new(Stroke: OverlayPalette.RegionObjects[1]) } };
+        Assert.NotEqual(1, styles.AssignRegionColors([runs, runs])[1]);
+    }
+
     [Fact]
     public void NearHorizontalPolygonEdge_PreservesFullSpan()
     {

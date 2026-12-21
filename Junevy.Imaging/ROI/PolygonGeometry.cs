@@ -144,9 +144,14 @@ public record PolygonGeometry : RoiGeometry, IRoiRasterizer
                 {
                     var e = active[k];
                     if (e.Last > y) active[retained++] = e;
-                    // 近水平边（纵跨 <= eps）直接输出完整水平区间，避免落入下端点分支丢失整段。
+                    // 补齐近水平边的覆盖与奇偶计数独立。端点分居容差界线两侧时仍须计一次交点，
+                    // 否则相邻边只有一条进入交点表，凹形右侧的整段区域会丢失。
                     if (e.EndY - e.Y <= eps)
+                    {
                         spans.Add((Math.Min(e.X, e.EndX), Math.Max(e.X, e.EndX)));
+                        // 入表条件为 ceil(Y - eps) <= y，出表同样采用上闭下开规则。
+                        if (y < e.EndY - eps) crossings.Add(e.X);
+                    }
                     else if (y >= e.EndY - eps)
                         spans.Add((e.EndX, e.EndX));
                     else

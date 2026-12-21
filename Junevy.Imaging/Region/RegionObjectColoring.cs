@@ -225,10 +225,11 @@ public static class RegionObjectColoring
         var bStarts = b.ColumnStarts;
         var bEnds = b.ColumnEnds;
 
-        var i = LowerBound(aRows, bBox.Top - NeighborDistance);
-        while (i < aRows.Length && aRows[i] <= bBox.Bottom + NeighborDistance)
+        // 域外游程允许覆盖整个 Int32 范围，扩展窗口、列距离和循环终值都用 64 位计算。
+        var i = LowerBound(aRows, (long)bBox.Top - NeighborDistance);
+        while (i < aRows.Length && aRows[i] <= (long)bBox.Bottom + NeighborDistance)
         {
-            var row = aRows[i];
+            long row = aRows[i];
             var rowEnd = i;
             while (rowEnd < aRows.Length && aRows[rowEnd] == row) rowEnd++;
 
@@ -238,9 +239,9 @@ public static class RegionObjectColoring
                 var p = i;
                 while (p < rowEnd && j < bRows.Length && bRows[j] == r)
                 {
-                    if (aEnds[p] + NeighborDistance < bStarts[j])
+                    if ((long)aEnds[p] + NeighborDistance < bStarts[j])
                         p++;
-                    else if (bEnds[j] < aStarts[p] - NeighborDistance)
+                    else if (bEnds[j] < (long)aStarts[p] - NeighborDistance)
                         j++;
                     else
                         return true;
@@ -253,7 +254,7 @@ public static class RegionObjectColoring
         return false;
     }
 
-    private static int LowerBound(ReadOnlySpan<int> sorted, int value)
+    private static int LowerBound(ReadOnlySpan<int> sorted, long value)
     {
         int lo = 0, hi = sorted.Length;
         while (lo < hi)

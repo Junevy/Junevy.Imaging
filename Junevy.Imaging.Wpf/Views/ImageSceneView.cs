@@ -458,12 +458,18 @@ public sealed class ImageSceneView : Grid, IDisposable
         PresentDraft(item);
     }
 
-    /// <summary>从外部表单同步更新当前活动草稿的几何（不触发 <see cref="DraftChanged"/>）。</summary>
+    /// <summary>从外部表单同步更新当前活动草稿的同类型几何，换类型须重新调用 <see cref="BeginEdit"/>（不触发 <see cref="DraftChanged"/>）。</summary>
     public void UpdateDraft(EditorGeometry geometry)
     {
         ArgumentNullException.ThrowIfNull(geometry);
         Dispatcher.VerifyAccess();
         if (activeEditObject is null) return;
+        // 表单同步不能绕过控制器切换形状。保留未注册工具的诊断，失败时不改变当前图元。
+        if (geometry.GetType() != activeEditObject.Geometry.GetType())
+        {
+            _ = GeometryTools.Get(geometry);
+            throw new InvalidOperationException("更新草稿时不能改变几何类型，请重新开始绘制。");
+        }
         PresentDraft(activeEditObject with { Geometry = geometry });
     }
 

@@ -114,7 +114,9 @@ using var result = ImageAnnotationBurner.Burn(frame, await scene.BuildOverlayAnn
 
 若显示区域，使用 `Regions = [region]` 并设置 `Styles = new OverlayStyles { Region = new OverlayStyle(FillOpacity: 90) }`。边框与填充颜色留空即沿用相邻分色。最多 256 个对象时，自动色尽量避开邻居可见的指定色，两个显式同色的对象仍按用户选择绘制。超过 256 个对象按序轮换，单个输入超过 2048 个对象先取并集。可按 ROI 的 ID（`RoiObjects`）或场景内非空区域对象的零基顺序（`RegionObjects`）替换整套样式。透明度 0 关闭该通道，255 完全不透明。未设样式的对象沿用 `FillRois` 和 `FillRegions`。
 
-默认区域烧入按原图 1:1 复现两像素屏幕轮廓。显式区域线宽以原图像素计。场景复制区域列表，区域资源仍由调用方保活。后台导出时应向标注构建和烧入传入同一个取消令牌，示例使用共享帧和共享区域保护作业寿命。
+默认区域烧入按原图 1:1 复现两像素屏幕轮廓。图外区域参与邻域判断，仅画幅内的边界向右、向下加粗。显式区域线宽以原图像素计。场景复制区域列表，区域资源仍由调用方保活。后台导出时应向标注构建和烧入传入同一个取消令牌，示例使用共享帧和共享区域保护作业寿命。
+
+`ImageSceneView.UpdateDraft` 只接受与当前草稿运行时类型相同的几何。使用草稿控制器时，通过 `SceneRoiDraftController.Begin` 切换形状。直接操作视图时，通过 `ImageSceneView.BeginEdit` 切换。
 
 迁移时将 `EditorObject.ColorArgb/FillArgb` 改为 `Style`，将草稿的两项 ARGB 配置改为 `DraftStyle`。宿主可派生 `CustomRoiGeometry`，实现闭合轮廓与光栅化，在 `view.GeometryTools`、`session.GeometryTools` 分别注册同一类型的交互适配器。[示例代码](samples/Junevy.Imaging.Showcase/MainWindow.Overlays.cs) 演示了约束星角旋转缩放、保留相邻分色及切换烧入预览。
 

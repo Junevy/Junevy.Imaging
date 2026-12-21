@@ -431,13 +431,31 @@ public sealed class HeadlessControlsTests
         view.GeometryTools.Register<PolygonGeometry>(tool);
         view.GeometryTools.Register<MissingTool>(tool);
         var polygon = PolygonGeometry.Regular(16, 16, 12, 6);
-        view.BeginEdit(new EditorObject(Guid.NewGuid(), "测试", polygon));
+        var item = new EditorObject(Guid.NewGuid(), "测试", polygon);
+        view.BeginEdit(item);
         var original = tool.LastVisual!;
-        Assert.Throws<InvalidOperationException>(() => view.UpdateDraft(new MissingTool()));
+        // 跨类型切换走 BeginEdit，确保仍实际触发适配器的绘制异常。
+        Assert.Throws<InvalidOperationException>(() => view.BeginEdit(item with { Geometry = new MissingTool() }));
         Assert.Same(polygon, view.ReadDraft());
         Assert.NotNull(original.Parent);
         Assert.Null(tool.LastVisual!.Parent);
         Assert.Equal(10, original.Width);
+    });
+
+    [Fact]
+    public void CrossTypeDraftUpdate_RejectsChangeUntilExplicitBegin() => OnSta(() =>
+    {
+        using var view = new ImageSceneView();
+        using var draft = new SceneRoiDraftController();
+        draft.Attach(view);
+        var polygon = PolygonGeometry.Regular(16, 16, 12, 6);
+        var circle = new CircleGeometry(5, 5, 2);
+        draft.Begin(RoiShape.Polygon, polygon);
+        Assert.Throws<InvalidOperationException>(() => view.UpdateDraft(circle));
+        Assert.Same(polygon, draft.Confirm());
+        draft.Begin(RoiShape.Polygon, polygon);
+        draft.Begin(RoiShape.Circle, circle);
+        Assert.Same(circle, draft.Confirm());
     });
 
     [Fact]
@@ -470,15 +488,26 @@ public sealed class HeadlessControlsTests
     [InlineData(false, true)]
     [InlineData(true, false)]
     [InlineData(true, true)]
-    public void RegionScreenAndBurn_MatchAtOneToOne(bool styled, bool concave) => OnSta(() =>
+    public void RegionScreenAndBurn_MatchAtOneToOne(bool styled, bool concave)
+        => AssertScreenMatchesBurn(styled, concave
+            ? new PolygonGeometry([(3, 5), (28, 6), (25, 23), (15, 12), (4, 24)]).Rasterize(32, 32)
+            : ImageRuns.Rectangle(4, 4, 12, 12));
+
+    [Theory]
+    [InlineData(-1, 2, -1, 12)]
+    [InlineData(0, -1, 12, -1)]
+    [InlineData(-2, -2, 12, 12)]
+    [InlineData(-10, -10, 50, 50)]
+    public void OutsideOutline_OnlyVisibleEdgesThicken(int top, int left, int bottom, int right)
+        => AssertScreenMatchesBurn(false, ImageRuns.Rectangle(top, left, bottom, right));
+
+    private static void AssertScreenMatchesBurn(bool styled, ImageRuns runs) => OnSta(() =>
     {
         const int n = 32;
         var memory = OwnedImageMemory.Allocate(n * n);
         memory.Memory.Span.Clear();
         using var frame = PooledImageFrame.Create(memory, n, n, n, ImagePixelFormat.Mono8, n * n);
-        using var region = ManagedRegion.FromRuns(concave
-            ? new PolygonGeometry([(3, 5), (28, 6), (25, 23), (15, 12), (4, 24)]).Rasterize(n, n)
-            : ImageRuns.Rectangle(4, 4, 12, 12));
+        using var region = ManagedRegion.FromRuns(runs);
         var loader = new SceneOverlayLoader();
         var scene = new ImageScene { Image = frame, Regions = [region],
             Styles = styled ? new OverlayStyles { Region = new(FillOpacity: 80, LineWidth: 3) } : null };

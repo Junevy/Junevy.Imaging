@@ -180,15 +180,18 @@ public static class RegionOutline
                 bool down = i == edge.Count || (j < edge.Count &&
                     (rows[i] > (long)rows[j] + 1 || (rows[i] == (long)rows[j] + 1 && starts[i] > starts[j])));
                 int k = down ? j++ : i++;
-                if (down && rows[k] == int.MaxValue) continue;
+                // 先用完整区域判断邻域，再裁剪加粗起点。负行、负列的边不能扩到图内；
+                // 右、下只向正方向扩展，超出画幅的部分由烧入画布统一裁剪。
+                if (rows[k] < 0 || ends[k] < 0 || (down && rows[k] == int.MaxValue)) continue;
+                int start = Math.Max(0, starts[k]);
                 int y = rows[k] + (down ? 1 : 0);
                 int end = ends[k] + (!down && ends[k] < int.MaxValue ? 1 : 0);
-                if (pending && (row != y || starts[k] > (long)right + 1))
+                if (pending && (row != y || start > (long)right + 1))
                 {
                     result.Add(row, left, right);
                     pending = false;
                 }
-                if (!pending) (row, left, right) = (y, starts[k], end);
+                if (!pending) (row, left, right) = (y, start, end);
                 else right = Math.Max(right, end);
                 pending = true;
             }

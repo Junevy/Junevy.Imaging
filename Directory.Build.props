@@ -1,7 +1,7 @@
 <Project>
   <PropertyGroup>
     <!-- 公共 NuGet 发布元数据（请按需替换作者、公司、版权与仓库地址） -->
-    <Version>1.0.1</Version>
+    <Version>1.1.0</Version>
     <Authors>Junevy</Authors>
     <Company>Junevy</Company>
     <Product>Junevy.Imaging</Product>

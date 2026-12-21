@@ -6,7 +6,7 @@
     <Company>Junevy</Company>
     <Product>Junevy.Imaging</Product>
     <Copyright>Copyright (c) 2026 Junevy</Copyright>
-    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
     <PackageRequireLicenseAcceptance>false</PackageRequireLicenseAcceptance>
     <PackageProjectUrl>https://github.com/Junevy/Junevy.Imaging</PackageProjectUrl>
     <RepositoryUrl>https://github.com/Junevy/Junevy.Imaging.git</RepositoryUrl>
@@ -25,4 +25,8 @@
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <PackageOutputPath>$(MSBuildThisFileDirectory)artifacts\packages</PackageOutputPath>
   </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="$(MSBuildThisFileDirectory)LICENSE" Pack="true" PackagePath="\" Visible="false" Condition="Exists('$(MSBuildThisFileDirectory)LICENSE')" />
+  </ItemGroup>
 </Project>

@@ -140,9 +140,10 @@ dotnet pack Junevy.Imaging.sln -c Release -o "D:\Documents\Nuget\Local"
 
 ## 许可协议
 
-本项目采用 [MIT License](LICENSE) 开源许可，公共 NuGet 发布元数据统一配置在 [Directory.Build.props](Directory.Build.props)。
+本项目采用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)（`LicenseRef-MITNC-1.0`）许可协议，公共 NuGet 发布元数据统一配置在 [Directory.Build.props](Directory.Build.props)。
 
 ## 文档
 
+- 简易 API 速查与核心功能演示：[docs/API-QuickStart.md](docs/API-QuickStart.md)
 - 开发契约与架构边界：[AGENTS.md](AGENTS.md)
 - 知识库（Obsidian Vault）：[Junevy.Imaging.Wiki/知识库首页.md](Junevy.Imaging.Wiki/知识库首页.md)
